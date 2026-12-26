@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: tomato-api
+    runtime: node
+    plan: free
+    buildCommand: cd backend && npm ci && npm run db:generate && npm run build
+    startCommand: cd backend && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        value: 1d
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: ENABLE_EVAL_ENDPOINTS
+        value: "true"
+      - key: CORS_ORIGIN
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_MODEL
+        value: openai/gpt-oss-20b
+
+  - type: worker
+    name: tomato-worker
+    runtime: node
+    plan: starter
+    buildCommand: cd backend && npm ci && npm run db:generate && npm run build
+    startCommand: cd backend && npm run worker:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: DISPATCH_RADIUS_KM
+        value: "10"
+      - key: DISPATCH_OFFER_TIMEOUT_MS
+        value: "30000"
+      - key: DISPATCH_UNAVAILABLE_COOLDOWN_MS
+        value: "120000"

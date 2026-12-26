@@ -1,0 +1,446 @@
+import { randomUUID } from 'node:crypto';
+import { Role } from '@prisma/client';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { app } from '../src/app';
+import { prisma } from '../src/config/db';
+import { env } from '../src/config/env';
+import { authenticate } from '../src/middleware/auth';
+import { errorMiddleware } from '../src/middleware/error';
+import { allow } from '../src/middleware/roles';
+import { signAuthToken } from '../src/utils/jwt';
+import {
+  assertDispatchOfferOwnership,
+  assertOrderOwnership,
+  assertOwnership,
+} from '../src/utils/ownership';
+
+function buildRoleTestApp() {
+  const testApp = express();
+  testApp.use(express.json());
+
+  testApp.get('/test/customer', authenticate, allow(Role.CUSTOMER), (req, res) => {
+    res.status(200).json({ ok: true, user: req.user });
+  });
+
+  testApp.get('/test/restaurant', authenticate, allow(Role.RESTAURANT), (req, res) => {
+    res.status(200).json({ ok: true, user: req.user });
+  });
+
+  testApp.get('/test/rider', authenticate, allow(Role.RIDER), (req, res) => {
+    res.status(200).json({ ok: true, user: req.user });
+  });
+
+  testApp.get('/test/admin', authenticate, allow(Role.ADMIN), (req, res) => {
+    res.status(200).json({ ok: true, user: req.user });
+  });
+
+  testApp.get('/test/staff', authenticate, allow(Role.ADMIN, Role.RESTAURANT), (req, res) => {
+    res.status(200).json({ ok: true, user: req.user });
+  });
+
+  testApp.get('/test/unauthenticated-role-check', allow(Role.CUSTOMER), (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+
+  testApp.use(errorMiddleware);
+  return testApp;
+}
+
+describe('Authentication and Authorization', () => {
+  const roleTestApp = buildRoleTestApp();
+
+  beforeAll(async () => {
+    expect(env.DATABASE_URL).toContain('tomato_test');
+    await prisma.$connect();
+  });
+
+  beforeEach(async () => {
+    await prisma.user.deleteMany();
+  });
+
+  afterAll(async () => {
+    await prisma.user.deleteMany();
+    await prisma.$disconnect();
+  });
+
+  describe('POST /api/auth/register', () => {
+    it('registers a CUSTOMER successfully, hashes password, and omits password hash', async () => {
+      const res = await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'lakshay@example.com',
+        password: 'StrongPassword123',
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body.user).toEqual({
+        id: expect.any(String),
+        name: 'Lakshay',
+        email: 'lakshay@example.com',
+        role: 'CUSTOMER',
+      });
+      expect(res.body.user).not.toHaveProperty('password');
+      expect(typeof res.body.token).toBe('string');
+      expect(res.body.token.split('.')).toHaveLength(3);
+
+      const dbUser = await prisma.user.findUnique({
+        where: { email: 'lakshay@example.com' },
+      });
+      expect(dbUser).not.toBeNull();
+      expect(dbUser!.password).not.toBe('StrongPassword123');
+      expect(dbUser!.password.startsWith('$2')).toBe(true);
+    });
+
+    it('normalizes email (trim + lowercase) on registration and login', async () => {
+      const regRes = await request(app).post('/api/auth/register').send({
+        name: '  Lakshay  ',
+        email: '  Lakshay.Norm@Example.COM  ',
+        password: 'StrongPassword123',
+      });
+
+      expect(regRes.status).toBe(201);
+      expect(regRes.body.user.name).toBe('Lakshay');
+      expect(regRes.body.user.email).toBe('lakshay.norm@example.com');
+
+      const loginRes = await request(app).post('/api/auth/login').send({
+        email: 'LAKSHAY.NORM@example.com ',
+        password: 'StrongPassword123',
+      });
+
+      expect(loginRes.status).toBe(200);
+      expect(loginRes.body.user.email).toBe('lakshay.norm@example.com');
+      expect(loginRes.body.user).not.toHaveProperty('password');
+    });
+
+    it('rejects duplicate email registration with HTTP 409', async () => {
+      await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'dup@example.com',
+        password: 'StrongPassword123',
+      });
+
+      const res = await request(app).post('/api/auth/register').send({
+        name: 'Another User',
+        email: 'DUP@example.com',
+        password: 'StrongPassword123',
+      });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: {
+          code: 'EMAIL_ALREADY_EXISTS',
+          message: expect.any(String),
+        },
+      });
+    });
+
+    it('rejects invalid email with HTTP 400', async () => {
+      const res = await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'not-an-email',
+        password: 'StrongPassword123',
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: expect.any(String),
+        },
+      });
+    });
+
+    it('rejects weak password (< 8 chars) and > 72 UTF-8 byte password with HTTP 400', async () => {
+      const weakRes = await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'weak@example.com',
+        password: 'short',
+      });
+
+      expect(weakRes.status).toBe(400);
+      expect(weakRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const longRes = await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'long@example.com',
+        password: 'a'.repeat(73),
+      });
+
+      expect(longRes.status).toBe(400);
+      expect(longRes.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('cannot create ADMIN, RESTAURANT, or RIDER accounts via public registration', async () => {
+      for (const attemptedRole of ['ADMIN', 'RESTAURANT', 'RIDER']) {
+        const email = `${attemptedRole.toLowerCase()}-attempt@example.com`;
+        const res = await request(app).post('/api/auth/register').send({
+          name: 'Escalation Attempt',
+          email,
+          password: 'StrongPassword123',
+          role: attemptedRole,
+        });
+
+        expect(res.status).toBe(201);
+        expect(res.body.user.role).toBe('CUSTOMER');
+
+        const dbUser = await prisma.user.findUnique({
+          where: { email },
+        });
+        expect(dbUser?.role).toBe(Role.CUSTOMER);
+      }
+
+      expect(await prisma.restaurant.count()).toBe(0);
+      expect(await prisma.rider.count()).toBe(0);
+    });
+  });
+
+  describe('POST /api/auth/login', () => {
+    it('logs in successfully with valid credentials and never returns password hash', async () => {
+      await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'login@example.com',
+        password: 'StrongPassword123',
+      });
+
+      const res = await request(app).post('/api/auth/login').send({
+        email: 'login@example.com',
+        password: 'StrongPassword123',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.user).toEqual({
+        id: expect.any(String),
+        name: 'Lakshay',
+        email: 'login@example.com',
+        role: 'CUSTOMER',
+      });
+      expect(res.body.user).not.toHaveProperty('password');
+      expect(typeof res.body.token).toBe('string');
+    });
+
+    it('returns the exact same generic 401 error for incorrect password and non-existent email', async () => {
+      await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'exists@example.com',
+        password: 'StrongPassword123',
+      });
+
+      const wrongPassRes = await request(app).post('/api/auth/login').send({
+        email: 'exists@example.com',
+        password: 'WrongPassword123',
+      });
+
+      const nonExistentRes = await request(app).post('/api/auth/login').send({
+        email: 'missing@example.com',
+        password: 'StrongPassword123',
+      });
+
+      expect(wrongPassRes.status).toBe(401);
+      expect(nonExistentRes.status).toBe(401);
+      expect(wrongPassRes.body).toEqual(nonExistentRes.body);
+      expect(wrongPassRes.body).toEqual({
+        error: {
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid email or password',
+        },
+      });
+    });
+  });
+
+  describe('JWT authentication & GET /api/auth/me', () => {
+    it('authenticates valid JWT and returns safe current user info', async () => {
+      const regRes = await request(app).post('/api/auth/register').send({
+        name: 'Lakshay',
+        email: 'me@example.com',
+        password: 'StrongPassword123',
+      });
+
+      const res = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${regRes.body.token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        user: {
+          id: regRes.body.user.id,
+          name: 'Lakshay',
+          email: 'me@example.com',
+          role: 'CUSTOMER',
+        },
+      });
+      expect(res.body.user).not.toHaveProperty('password');
+    });
+
+    it('rejects missing JWT with HTTP 401', async () => {
+      const res = await request(app).get('/api/auth/me');
+
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('UNAUTHORIZED');
+    });
+
+    it('rejects invalid/malformed JWT with HTTP 401', async () => {
+      const res = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', 'Bearer not.a.valid.jwt');
+
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('INVALID_TOKEN');
+    });
+
+    it('rejects expired JWT with HTTP 401', async () => {
+      const expiredToken = jwt.sign(
+        { sub: randomUUID(), role: Role.CUSTOMER },
+        env.JWT_SECRET,
+        { algorithm: 'HS256', expiresIn: -10 },
+      );
+
+      const res = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${expiredToken}`);
+
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('TOKEN_EXPIRED');
+    });
+  });
+
+  describe('POST /api/auth/logout', () => {
+    it('acknowledges stateless logout and documents client token removal', async () => {
+      const res = await request(app).post('/api/auth/logout');
+
+      expect(res.status).toBe(200);
+      expect(res.body.message).toMatch(/stateless/i);
+      expect(res.body.message).toMatch(/client/i);
+    });
+  });
+
+  describe('Role-based authorization middleware', () => {
+    it('allows CUSTOMER on customer-only route and denies other roles with 403', async () => {
+      const customerToken = signAuthToken({ sub: randomUUID(), role: Role.CUSTOMER });
+      const riderToken = signAuthToken({ sub: randomUUID(), role: Role.RIDER });
+
+      const allowed = await request(roleTestApp)
+        .get('/test/customer')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(allowed.status).toBe(200);
+
+      const denied = await request(roleTestApp)
+        .get('/test/customer')
+        .set('Authorization', `Bearer ${riderToken}`);
+      expect(denied.status).toBe(403);
+      expect(denied.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('allows RESTAURANT on restaurant-only route and denies unauthorized roles', async () => {
+      const restaurantToken = signAuthToken({ sub: randomUUID(), role: Role.RESTAURANT });
+      const customerToken = signAuthToken({ sub: randomUUID(), role: Role.CUSTOMER });
+
+      const allowed = await request(roleTestApp)
+        .get('/test/restaurant')
+        .set('Authorization', `Bearer ${restaurantToken}`);
+      expect(allowed.status).toBe(200);
+
+      const denied = await request(roleTestApp)
+        .get('/test/restaurant')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(denied.status).toBe(403);
+    });
+
+    it('allows RIDER on rider-only route and denies unauthorized roles', async () => {
+      const riderToken = signAuthToken({ sub: randomUUID(), role: Role.RIDER });
+      const restaurantToken = signAuthToken({ sub: randomUUID(), role: Role.RESTAURANT });
+
+      const allowed = await request(roleTestApp)
+        .get('/test/rider')
+        .set('Authorization', `Bearer ${riderToken}`);
+      expect(allowed.status).toBe(200);
+
+      const denied = await request(roleTestApp)
+        .get('/test/rider')
+        .set('Authorization', `Bearer ${restaurantToken}`);
+      expect(denied.status).toBe(403);
+    });
+
+    it('allows ADMIN on admin-only route and denies unauthorized roles', async () => {
+      const adminToken = signAuthToken({ sub: randomUUID(), role: Role.ADMIN });
+      const customerToken = signAuthToken({ sub: randomUUID(), role: Role.CUSTOMER });
+
+      const allowed = await request(roleTestApp)
+        .get('/test/admin')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(allowed.status).toBe(200);
+
+      const denied = await request(roleTestApp)
+        .get('/test/admin')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(denied.status).toBe(403);
+    });
+
+    it('supports multiple allowed roles and returns 401 when unauthenticated', async () => {
+      const restaurantToken = signAuthToken({ sub: randomUUID(), role: Role.RESTAURANT });
+      const riderToken = signAuthToken({ sub: randomUUID(), role: Role.RIDER });
+
+      const allowed = await request(roleTestApp)
+        .get('/test/staff')
+        .set('Authorization', `Bearer ${restaurantToken}`);
+      expect(allowed.status).toBe(200);
+
+      const denied = await request(roleTestApp)
+        .get('/test/staff')
+        .set('Authorization', `Bearer ${riderToken}`);
+      expect(denied.status).toBe(403);
+
+      const unauth = await request(roleTestApp).get('/test/unauthenticated-role-check');
+      expect(unauth.status).toBe(401);
+      expect(unauth.body.error.code).toBe('UNAUTHORIZED');
+    });
+  });
+
+  describe('Ownership authorization helpers', () => {
+    it('enforces direct resource ownership and order/offer ownership per role', () => {
+      const customerId = randomUUID();
+      const otherCustomerId = randomUUID();
+      const restaurantUserId = randomUUID();
+      const riderUserId = randomUUID();
+      const adminUserId = randomUUID();
+
+      expect(() =>
+        assertOwnership(customerId, { id: customerId, role: Role.CUSTOMER }),
+      ).not.toThrow();
+      expect(() =>
+        assertOwnership(customerId, { id: otherCustomerId, role: Role.CUSTOMER }),
+      ).toThrow();
+
+      const order = {
+        customerId,
+        restaurant: { userId: restaurantUserId },
+        rider: { userId: riderUserId },
+      };
+
+      expect(() =>
+        assertOrderOwnership(order, { id: customerId, role: Role.CUSTOMER }),
+      ).not.toThrow();
+      expect(() =>
+        assertOrderOwnership(order, { id: otherCustomerId, role: Role.CUSTOMER }),
+      ).toThrow();
+      expect(() =>
+        assertOrderOwnership(order, { id: restaurantUserId, role: Role.RESTAURANT }),
+      ).not.toThrow();
+      expect(() =>
+        assertOrderOwnership(order, { id: riderUserId, role: Role.RIDER }),
+      ).not.toThrow();
+      expect(() =>
+        assertOrderOwnership(order, { id: adminUserId, role: Role.ADMIN }),
+      ).not.toThrow();
+
+      const offer = { rider: { userId: riderUserId } };
+      expect(() =>
+        assertDispatchOfferOwnership(offer, { id: riderUserId, role: Role.RIDER }),
+      ).not.toThrow();
+      expect(() =>
+        assertDispatchOfferOwnership(offer, { id: otherCustomerId, role: Role.RIDER }),
+      ).toThrow();
+    });
+  });
+});

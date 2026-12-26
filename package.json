@@ -1,0 +1,19 @@
+{
+  "name": "tomato-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tomato Live monorepo root script forwarder",
+  "scripts": {
+    "dev": "npm --prefix backend run dev",
+    "worker": "npm --prefix backend run worker",
+    "worker:prod": "npm --prefix backend run worker:prod",
+    "simulate": "npm --prefix backend run simulate",
+    "build": "npm --prefix backend run build",
+    "start": "npm --prefix backend start",
+    "test": "npm --prefix backend test",
+    "db:generate": "npm --prefix backend run db:generate",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:deploy": "npm --prefix backend run db:deploy",
+    "db:studio": "npm --prefix backend run db:studio"
+  }
+}

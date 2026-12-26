@@ -1,0 +1,114 @@
+x-backend-env: &backend-env
+  - NODE_ENV=${NODE_ENV:-production}
+  - PORT=4000
+  - DATABASE_URL=postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD:-tomato123}@postgres:5432/${POSTGRES_DB:-tomato_live}?schema=public
+  - REDIS_URL=redis://redis:6379
+  - ENABLE_EVAL_ENDPOINTS=${ENABLE_EVAL_ENDPOINTS:-false}
+  - ENABLE_MOCK_PAYMENTS=${ENABLE_MOCK_PAYMENTS:-false}
+  - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3000,http://localhost:4000}
+  - DISPATCH_RADIUS_KM=${DISPATCH_RADIUS_KM:-10}
+  - DISPATCH_OFFER_TIMEOUT_MS=${DISPATCH_OFFER_TIMEOUT_MS:-30000}
+  - DISPATCH_UNAVAILABLE_COOLDOWN_MS=${DISPATCH_UNAVAILABLE_COOLDOWN_MS:-120000}
+  - JWT_SECRET
+  - JWT_EXPIRES_IN
+  - WEBHOOK_SECRET
+  - AI_API_KEY
+  - GROQ_API_KEY
+  - OPENAI_API_KEY
+  - AI_PROVIDER
+  - AI_MODEL
+  - AI_BASE_URL
+
+x-backend-env-files: &backend-env-files
+  - path: ./backend/.env
+    required: false
+  - path: ./.env
+    required: false
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tomato-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tomato_live}
+      POSTGRES_USER: ${POSTGRES_USER:-tomato}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tomato123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tomato} -d ${POSTGRES_DB:-tomato_live}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: tomato-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: builder
+    container_name: tomato-migrate
+    env_file: *backend-env-files
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-tomato}:${POSTGRES_PASSWORD:-tomato123}@postgres:5432/${POSTGRES_DB:-tomato_live}?schema=public
+    command: ["npx", "prisma", "migrate", "deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: api
+    container_name: tomato-api
+    restart: unless-stopped
+    ports:
+      - "${PORT:-4000}:4000"
+    env_file: *backend-env-files
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: worker
+    container_name: tomato-worker
+    restart: unless-stopped
+    env_file: *backend-env-files
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  redis_data:
