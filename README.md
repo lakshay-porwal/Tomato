@@ -1,80 +1,106 @@
-# Tomato
+# Tomato — Real-Time Food Ordering, Dispatch & Live Tracking Platform
 
-Real-time food ordering, signed webhook payment verification, asynchronous queue-driven rider dispatch, live SSE tracking with dynamic Haversine ETA, and tool-grounded AI customer support — built with **Node.js 22**, **TypeScript**, **Express 5**, **PostgreSQL 16 (Prisma 6)**, **Redis 7**, and **BullMQ**, plus an interactive **React + Vite** multi-role frontend.
+<p align="center">
+  <strong>Concurrency-Safe Express 5 + TypeScript Backend · BullMQ Async Dispatch · PostgreSQL 16 (Prisma) · Redis GEO & Pub/Sub · SSE Live Tracking · Tool-Grounded AI Support · React + Vite Multi-Role UI</strong>
+</p>
 
-> Architecture deep dive, ER diagram, and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md) · Interactive API docs: `GET /docs` · License: [MIT](#mit-license)
-
----
-
-## 1. Evaluation Rubric & Feature Status
-
-Every mandatory, good-to-have, contract, test-hook, and bonus requirement mapped directly to its implementation and verified test suite (`16` test files, `109` passing tests on isolated `tomato_test` + Redis DB `1`).
-
-### Core & Bonus Feature Status
-
-| Code | Requirement | Status | Implementation & Verification |
-|---|---|---|---|
-| **M1** | Auth & Roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), JWT, Zod validation, consistent `{ error: { code, message } }` format | **PASS** | [auth.routes.ts](backend/src/modules/auth/auth.routes.ts), [auth.service.ts](backend/src/modules/auth/auth.service.ts), [error.ts](backend/src/middleware/error.ts) · `tests/auth.test.ts` (19/19 passed) |
-| **M2** | Order state machine (`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, `CANCELLED` rules) & idempotent creation | **PASS** | [orders.service.ts](backend/src/modules/orders/orders.service.ts), `Idempotency-Key` + SHA-256 request hash · `tests/orders.test.ts` (9/9), `tests/idempotency-and-state.test.ts` (10/10) |
-| **M3** | High-frequency rider locations (Redis GEO + heartbeat ZSET) & 60s silent offline detection | **PASS** | [riders.service.ts](backend/src/modules/riders/riders.service.ts) (`GEOADD riders:geo`, `ZADD riders:last_seen`, atomic Lua stale cleanup) · `tests/riders.test.ts` (5/5) |
-| **M4** | Async BullMQ dispatch when `READY`, nearest rider in radius, 30s offer expiry, fallback re-offer, zero double assignment & capacity safety | **PASS** | [dispatch.queue.ts](backend/src/queues/dispatch.queue.ts), [dispatch.worker.ts](backend/src/queues/dispatch.worker.ts) (`OutboxEvent` + `FOR UPDATE` + `one_pending_offer_per_order`) · `tests/dispatch.test.ts` (5/5), `tests/offers-and-assignment.test.ts` (9/9), `tests/reliability.test.ts` (4/4) |
-| **M5** | Live SSE tracking (`GET /api/orders/:id/track`) with real-time rider location, status & updating Haversine ETA | **PASS** | [tracking.service.ts](backend/src/modules/orders/tracking.service.ts), [eta.ts](backend/src/utils/eta.ts) · `tests/tracking.test.ts` (4/4) |
-| **M6** | Signed payment webhook (`POST /api/payments/webhook`), replay/signature verification, idempotent processing, `ACCEPTED` gated on `SUCCEEDED` | **PASS** | [payments.routes.ts](backend/src/modules/payments/payments.routes.ts), [payments.service.ts](backend/src/modules/payments/payments.service.ts) · `tests/payments.test.ts` (10/10) |
-| **M7** | AI support (`POST /api/support/ask`) answering `"where is my order?"` & `"why is it late?"` via read-only tools + delay classification | **PASS** | [support.service.ts](backend/src/modules/support/support.service.ts), [support.tools.ts](backend/src/modules/support/support.tools.ts), [support.llm.ts](backend/src/modules/support/support.llm.ts) · `tests/support.test.ts` (5/5) |
-| **G1** | Integration tests for dispatch races & concurrent acceptance/timeout | **PASS** | `tests/offers-and-assignment.test.ts`, `tests/reliability.test.ts` |
-| **G2** | Load simulator (defaults `100` riders, `200` orders, `60s`; supports `100` riders, `300` orders, `120s`) with endpoint latency & invariant checks | **PASS** | [simulate.ts](backend/scripts/simulate.ts) (verified with 10-order smoke run `0` violations; ready for `300`-order run) |
-| **Bonus 1** | Smart 2-order route batching on compatible routes | **PASS** | [batching.ts](backend/src/modules/dispatch/batching.ts) · `tests/batching.test.ts` (6/6) |
-| **Bonus 2** | Surge-aware dispatch ranking, radius expansion & timeout cooldown | **PASS** | [surge.ts](backend/src/modules/dispatch/surge.ts), [ranking.ts](backend/src/modules/dispatch/ranking.ts) · `tests/surge-and-menu.test.ts` (3/3), `tests/dispatch-improved.test.ts` (6/6) |
-| **Bonus 3** | Redis sliding-window API rate limiting across instances | **PASS** | [rateLimit.ts](backend/src/middleware/rateLimit.ts) · `tests/rateLimit.test.ts` |
-| **Bonus 4** | Interactive OpenAPI/Swagger UI at `/docs` + full React multi-role UI (`frontend/`) | **PASS** | [openapi.ts](backend/src/docs/openapi.ts) (`tests/docs.test.ts` 3/3) + `frontend/` (`tsc -b && vite build` clean) |
+<p align="center">
+  <a href="https://frontend-sepia-psi-8lc0tfqml1.vercel.app">Live App</a> ·
+  <a href="https://tomato-vkna.onrender.com/docs">Swagger API Docs</a> ·
+  <a href="https://tomato-vkna.onrender.com/health">API Health</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="LICENSE">MIT License</a>
+</p>
 
 ---
 
-## 2. Required Contract & Evaluator Test Hooks
+## 1. Live Deployment & Repository Links
 
-All required API routes and automated test hooks are implemented with exact paths, HTTP methods, headers, and JSON shapes:
-
-### Required Application Endpoints
-
-| Method & Path | Auth / Role | Contract Notes |
+| Resource | URL | Verified Status |
 |---|---|---|
-| `GET /health` | Public | Returns `{ success: true, service: "tomato-live", status: "healthy" }` |
-| `GET /ready` | Public | Checks live PostgreSQL + Redis connectivity |
-| `GET /docs` & `GET /docs/openapi.json` | Public | Interactive Swagger UI + OpenAPI 3.0.3 JSON spec |
-| `POST /api/auth/register` | Public | Creates `CUSTOMER` account (ignores privileged role input) & returns JWT |
-| `POST /api/auth/login` | Public | Returns `{ user, token }` with generic `401` on bad credentials |
-| `GET /api/auth/me` | JWT | Returns authenticated user profile |
-| `POST /api/auth/logout` | Public | Stateless logout acknowledgment |
-| `GET /api/restaurants` & `GET /api/restaurants/:id/menu` | Public | Lists active kitchens and available menu items |
-| `POST /api/orders` | JWT (`CUSTOMER`) + `Idempotency-Key` | Returns `{ order: { id, status, total, ... } }` (`201` new, `200` replay, `409` conflict) |
-| `GET /api/orders/:id` | JWT (Owner / Assigned Rider / `ADMIN`) | Returns `{ order: { id, status, total, ... } }` |
-| `POST /api/orders/:id/status` *(and `PATCH /api/orders/:id/status`)* | JWT (Authorized Role + Owner) | Atomic state transitions + `OrderStatusHistory` + `OutboxEvent` on `READY` |
-| `GET /api/orders/:id/track` | JWT (Owning `CUSTOMER`) | SSE stream (`snapshot`, `location`, `status`, `heartbeat`) |
-| `POST /api/riders/:id/location` | JWT (Owning `RIDER`) | Pipelines `GEOADD riders:geo` + `ZADD riders:last_seen` |
-| `POST /api/riders/:id/offline` | JWT (Owning `RIDER`) | Marks rider offline & triggers immediate re-dispatch of pending offers |
-| `POST /api/riders/:id/offers/:offerId/accept` | JWT (Owning `RIDER`) | Atomically accepts offer, assigns rider & increments `activeOrders` |
-| `POST /api/riders/:id/offers/:offerId/reject` | JWT (Owning `RIDER`) | Atomically rejects offer & immediately re-dispatches order |
-| `POST /api/support/ask` | JWT (Owning `CUSTOMER`) | Grounded AI support via 4 read-only backend tools + deterministic fallback |
+| **Live Frontend (Vercel)** | https://frontend-sepia-psi-8lc0tfqml1.vercel.app | HTTP `200` (SPA routing enabled via [frontend/vercel.json](frontend/vercel.json)) |
+| **Live Backend API (Render)** | https://tomato-vkna.onrender.com | HTTP `200` on `/health`, `/ready` (`postgres: up`, `redis: up`), CORS verified |
+| **Swagger / OpenAPI Docs** | https://tomato-vkna.onrender.com/docs | HTTP `200` (OpenAPI 3.0.3 UI + `/docs/openapi.json`) |
+| **GitHub Repository** | https://github.com/lakshay-porwal/Tomato | Public `main` branch |
+| **Architecture Deep Dive** | [ARCHITECTURE.md](ARCHITECTURE.md) | System diagram, ER data model, locks & design trade-offs |
 
-### Exact Automated Evaluator Hooks
-
-1. **`POST /api/eval/actors`** *(enabled when `ENABLE_EVAL_ENDPOINTS=true`)*:
-   - Request body: `{"riders": n, "restaurants": n, "customers": n, "near": {"lat", "lng"}, "rider_capacity": 2}`
-   - Response (`201`): `{"riders": [{"id", "token", "capacity"}], "restaurants": [{"id", "token"}], "customers": [{"id", "token"}]}`
-   - Initializes rider coordinates in `riders:geo`, heartbeats in `riders:last_seen`, and starter menu items per restaurant.
-2. **`GET /api/riders/:id/offers`** *(JWT `RIDER`)*:
-   - Response (`200`): `{"offers": [{"offer_id", "order_id"}]}` (only active non-expired `PENDING` offers).
-3. **`POST /api/payments/webhook`**:
-   - Mounted **before** `express.json()` using `express.raw({ type: '*/*' })`.
-   - Verifies header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(WEBHOOK_SECRET, "<t>.<raw body>")>` with `crypto.timingSafeEqual`, 5-minute replay window, exact `Prisma.Decimal` amount match, and `PaymentEvent` idempotency.
-   - Body: `{"id", "type": "payment.succeeded", "data": {"order_id", "amount"}}`
-   - Configured with `WEBHOOK_SECRET=whsec_aiopen_r2_test` in evaluation/deployment test configs.
-4. **Order JSON**:
-   - Every `order` object returned by `POST /api/orders`, `GET /api/orders/:id`, and `POST`/`PATCH /api/orders/:id/status` includes `id`, `status`, and `total` (e.g. `"400.00"`).
+> **Note on Render Free Tier & Worker**: The live Render web service may take ~50s on cold start after inactivity. End-to-end async rider matching requires the separate `tomato-worker` process defined in [render.yaml](render.yaml) (`npm --prefix backend run worker:prod`).
 
 ---
 
-## 3. Architecture & Walkthrough Answers
+## 2. Author, Role & Engineering Highlights
+
+| Field | Details |
+|---|---|
+| **Developer** | **Lakshay Porwal** |
+| **Role** | **Full-Stack Developer** (End-to-End Architecture, Backend Concurrency, Dispatch Engine, AI Support, DevOps & React UI) |
+| **GitHub** | https://github.com/lakshay-porwal |
+| **LinkedIn** | https://www.linkedin.com/in/lakshay-porwal |
+
+### Verified Project Engineering Highlights
+
+| Achievement Area | What Was Built & Verified |
+|---|---|
+| **Zero-Double-Assignment Concurrency** | Designed canonical `Order → Rider → DispatchOffer` PostgreSQL `FOR UPDATE` row locks backed by partial unique index `one_pending_offer_per_order` and atomic `activeOrders < capacity` enforcement. |
+| **Reliable Event-Driven Dispatch** | Decoupled HTTP order transitions from BullMQ using a transactional `OutboxEvent` table (`ORDER_READY`), independent worker processes, 30s delayed offer timeouts, rejection re-offers, and retry recovery. |
+| **High-Frequency GPS Scaling** | Offloaded 5-second rider location pings from PostgreSQL to pipelined Redis `GEOADD riders:geo` + `ZADD riders:last_seen`, paired with an atomic Lua script for 60s silent offline eviction. |
+| **Raw-Body Webhook & Idempotency** | Implemented exact raw-byte `HMAC-SHA256` verification (`X-Signature`), 5-minute replay defense, `PaymentEvent` deduplication, and SHA-256 `Idempotency-Key` order creation. |
+| **Tool-Grounded AI Support** | Built `POST /api/support/ask` with 4 strict read-only database/Redis tools (`temperature: 0`), delay classification, and deterministic backend fallback to prevent hallucinations. |
+| **Full Automated Verification** | Passed **16/16 integration test suites (109/109 tests)** against isolated PostgreSQL (`tomato_test`) and Redis DB `1`, plus TypeScript/Vite builds, Prisma migrations, and multi-stage Docker builds (`api` & `worker`). |
+
+---
+
+## 3. Evaluation Rubric & Feature Matrix
+
+### Core, Good-to-Have & Bonus Requirements
+
+| ID | Requirement | Status | Implementation | Verification |
+|---|---|---|---|---|
+| **M1** | Auth & Roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), JWT, Zod validation, consistent errors | **PASS** | [auth.routes.ts](backend/src/modules/auth/auth.routes.ts), [auth.service.ts](backend/src/modules/auth/auth.service.ts), [error.ts](backend/src/middleware/error.ts) | `tests/auth.test.ts` (`19/19`) |
+| **M2** | Order State Machine (`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, `CANCELLED` rules) & Idempotency | **PASS** | [orders.service.ts](backend/src/modules/orders/orders.service.ts) (`Idempotency-Key` + SHA-256 hash) | `tests/orders.test.ts` (`9/9`), `tests/idempotency-and-state.test.ts` (`10/10`) |
+| **M3** | Rider Locations (Redis GEO + ZSET heartbeats) & 60s silent offline eviction | **PASS** | [riders.service.ts](backend/src/modules/riders/riders.service.ts) (`riders:geo`, `riders:last_seen`, Lua cleanup) | `tests/riders.test.ts` (`5/5`) |
+| **M4** | Async BullMQ dispatch on `READY`, nearest rider search, 30s timeout, re-dispatch, capacity & double-assign locks | **PASS** | [dispatch.queue.ts](backend/src/queues/dispatch.queue.ts), [dispatch.worker.ts](backend/src/queues/dispatch.worker.ts) | `tests/dispatch.test.ts` (`5/5`), `tests/offers-and-assignment.test.ts` (`9/9`), `tests/reliability.test.ts` (`4/4`) |
+| **M5** | Live SSE tracking (`GET /api/orders/:id/track`) with real-time rider location, status & Haversine ETA | **PASS** | [tracking.service.ts](backend/src/modules/orders/tracking.service.ts), [eta.ts](backend/src/utils/eta.ts) | `tests/tracking.test.ts` (`4/4`) |
+| **M6** | Signed payment webhook (`POST /api/payments/webhook`), signature/replay checks, idempotency, `ACCEPTED` gated on `SUCCEEDED` | **PASS** | [payments.routes.ts](backend/src/modules/payments/payments.routes.ts), [payments.service.ts](backend/src/modules/payments/payments.service.ts) | `tests/payments.test.ts` (`10/10`) |
+| **M7** | AI Support (`POST /api/support/ask`) answering `"where is my order?"` & `"why is it late?"` via tool calls + delay classification | **PASS** | [support.service.ts](backend/src/modules/support/support.service.ts), [support.tools.ts](backend/src/modules/support/support.tools.ts), [support.llm.ts](backend/src/modules/support/support.llm.ts) | `tests/support.test.ts` (`5/5`) |
+| **G1** | Integration tests for concurrent dispatch races & timeout/accept serialization | **PASS** | `tests/offers-and-assignment.test.ts`, `tests/reliability.test.ts` | Verified (`13/13` combined) |
+| **G2** | Simulator script (`100` riders, `200` orders / `300` orders in `2` min) with latency metrics & invariant checks | **PASS** | [simulate.ts](backend/scripts/simulate.ts) | 10-order smoke run `0` violations; full `300`-order command included below |
+| **Bonus 1** | Smart 2-order route batching on compatible routes | **PASS** | [batching.ts](backend/src/modules/dispatch/batching.ts) | `tests/batching.test.ts` (`6/6`) |
+| **Bonus 2** | Surge-aware assignment ranking, radius expansion & cooldown suppression | **PASS** | [surge.ts](backend/src/modules/dispatch/surge.ts), [ranking.ts](backend/src/modules/dispatch/ranking.ts) | `tests/surge-and-menu.test.ts` (`3/3`), `tests/dispatch-improved.test.ts` (`6/6`) |
+| **Bonus 3** | Distributed Redis sliding-window rate limiting | **PASS** | [rateLimit.ts](backend/src/middleware/rateLimit.ts) | `tests/rateLimit.test.ts` |
+| **Bonus 4** | Interactive OpenAPI `/docs` + Multi-role React UI (`Customer`, `Restaurant`, `Rider`, `Admin`) | **PASS** | [openapi.ts](backend/src/docs/openapi.ts), [frontend/](frontend/) | `tests/docs.test.ts` (`3/3`) + live Vercel deploy |
+
+---
+
+## 4. Required Contract & Evaluator Test Hooks
+
+### Exact Evaluator Hooks
+
+| Hook | Method & Path | Exact Contract Verified |
+|---|---|---|
+| **Bulk Actor Seeding** | `POST /api/eval/actors` | Body: `{"riders": n, "restaurants": n, "customers": n, "near": {"lat", "lng"}, "rider_capacity": 2}` → Returns `201`: `{"riders": [{"id", "token", "capacity"}], "restaurants": [{"id", "token"}], "customers": [{"id", "token"}]}`. Gated by `ENABLE_EVAL_ENDPOINTS=true` (verified live on Render returning `400 VALIDATION_ERROR` on `{}`). |
+| **Rider Pending Offers** | `GET /api/riders/:id/offers` | Returns `200`: `{"offers": [{"offer_id", "order_id"}]}` for active non-expired offers belonging to that rider. |
+| **Signed Payment Webhook** | `POST /api/payments/webhook` | Raw-body route (`express.raw`) verifying `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(WEBHOOK_SECRET, "<t>.<raw body>")>`. Body: `{"id", "type": "payment.succeeded", "data": {"order_id", "amount"}}`. Configured for `WEBHOOK_SECRET=whsec_aiopen_r2_test`. |
+| **Order Response Shape** | `POST /api/orders`, `GET /api/orders/:id`, `POST`/`PATCH /api/orders/:id/status` | Order object always includes `id`, `status`, and `total` (e.g. `"400.00"`). |
+
+### Full API Endpoints
+
+| Category | Method & Path | Auth / Role | Purpose |
+|---|---|---|---|
+| **System** | `GET /health`, `GET /ready`, `GET /docs`, `GET /docs/openapi.json` | Public | Liveness, Postgres+Redis readiness, Swagger UI & OpenAPI spec |
+| **Auth** | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` | Public (`register`/`login`) · JWT (`me`) | Customer-only public registration, JWT issuance (`HS256`), profile fetch |
+| **Menus** | `GET /api/restaurants`, `GET /api/restaurants/:id/menu`, `GET`/`POST`/`PATCH`/`DELETE /api/restaurants/me/menu` | Public read · `RESTAURANT` manage | Browse active kitchens/menus and manage restaurant dishes |
+| **Orders** | `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/stream` | `CUSTOMER` (`POST`) · Role+Owner (`GET`) | Idempotent order creation, ownership-enforced reads, live multi-tab SSE sync |
+| **Order Status** | `POST /api/orders/:id/status`, `PATCH /api/orders/:id/status` | Role + Resource Owner | Atomic state transitions + `OrderStatusHistory` + `OutboxEvent` on `READY` |
+| **Live Tracking** | `GET /api/orders/:id/track` | Owning `CUSTOMER` | SSE stream emitting `snapshot`, `location`, `status`, `heartbeat` events & ETA |
+| **Riders & Offers** | `POST /api/riders/:id/location`, `POST /api/riders/:id/offline`, `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept`, `POST /api/riders/:id/offers/:offerId/reject` | Owning `RIDER` | 5s GPS pings to Redis GEO, offline recovery, atomic offer accept/reject |
+| **Payments** | `POST /api/payments/webhook`, `POST /api/payments/upi/confirm` | `X-Signature` (webhook) · Dev-mock only (`upi/confirm`) | Production webhook verification; `/upi/confirm` blocked (`403`) outside `NODE_ENV=development && ENABLE_MOCK_PAYMENTS=true` |
+| **AI Support** | `POST /api/support/ask` | Owning `CUSTOMER` | Tool-grounded order support & delay reason classification |
+| **Admin** | `GET /api/riders`, `GET /api/riders/dispatch/offers` | `ADMIN` | Operational view of riders and dispatch offers |
+
+---
+
+## 5. Architecture & Walkthrough Deep Dive
 
 ```mermaid
 flowchart LR
@@ -90,157 +116,127 @@ flowchart LR
   API -->|4 Read-Only Tools| LLM["Groq / OpenAI Tool Calling"]
 ```
 
-### Walkthrough Key Questions
+### Walkthrough Defense Summary
 
-1. **How is double assignment prevented?**
-   - **Canonical PostgreSQL lock ordering (`Order → Rider → DispatchOffer`)**: Offer acceptance, rejection, 30s timeout expiry, and rider-offline cleanup all lock `SELECT id FROM "Order" ... FOR UPDATE` first so competing workers/riders serialize cleanly without deadlocks.
-   - **Partial unique index (`one_pending_offer_per_order`)**: Enforces at the database level that at most one `DispatchOffer` row per order can have `status = 'PENDING'` at any instant.
-   - **Transactional checks**: Inside the lock, `acceptRiderOffer` verifies `offer.status === 'PENDING'`, `now < offer.expiresAt`, `order.status === 'READY'`, `order.riderId === null`, rider `isOnline` + `<60s` heartbeat, and `rider.activeOrders < rider.capacity` before assigning `order.riderId` and incrementing `activeOrders`.
-2. **What happens when a rider accepts after the 30-second timeout?**
-   - Even if the delayed BullMQ `offer-timeout` job has not executed yet, `acceptRiderOffer` locks the row and checks `now >= offer.expiresAt` inside the transaction.
-   - Expired offers are atomically rejected (`409 OFFER_EXPIRED`), marked `EXPIRED`, and cannot assign the order. Once `offer-timeout` runs, it transitions the offer to `EXPIRED`, records the timeout cooldown signal, and re-dispatches the `READY` order to the next best eligible rider.
-3. **How do 5-second location writes scale?**
-   - `POST /api/riders/:id/location` writes GPS pings directly to Redis using a pipelined `GEOADD riders:geo <lng> <lat> <riderId>` + `ZADD riders:last_seen <nowMs> <riderId>` (O(log N) in memory) and publishes SSE updates via Redis Pub/Sub.
-   - PostgreSQL is only updated on offline → online state transitions or when the 60-second background Lua cleanup evicts stale riders, avoiding relational write amplification at 50,000+ orders/day.
-
-For the full ER diagram, table constraints, and trade-offs, see [ARCHITECTURE.md](ARCHITECTURE.md).
+| Walkthrough Topic | System Implementation |
+|---|---|
+| **How double assignment is prevented** | All offer acceptances, rejections, 30s timeouts, and offline cleanups lock PostgreSQL rows in canonical **`Order → Rider → DispatchOffer`** `FOR UPDATE` order. Combined with partial unique index **`one_pending_offer_per_order`** (`WHERE status = 'PENDING'`), atomic checks verify `order.riderId === null` and `rider.activeOrders < rider.capacity` before assigning. |
+| **What happens when a rider accepts after the 30s timeout** | Even before the delayed BullMQ `offer-timeout` job executes, `acceptRiderOffer` validates `now < offer.expiresAt` and `offer.status === 'PENDING'` inside the transaction. Expired accepts are rejected with **`409 OFFER_EXPIRED`**, and the timeout worker transitions expired offers to `EXPIRED` and immediately re-dispatches the `READY` order to the next best candidate. |
+| **How 5-second location pings scale** | `POST /api/riders/:id/location` avoids relational write amplification by pipelining Redis **`GEOADD riders:geo`** + **`ZADD riders:last_seen`** in O(log N) memory and publishing SSE tracking updates via Redis Pub/Sub. PostgreSQL updates only on offline → online transitions or when the 60s Lua cleanup evicts silent riders. |
 
 ---
 
-## 4. AI Support & Exact Tool Names
+## 6. Grounded AI Support Tools (`POST /api/support/ask`)
 
-`POST /api/support/ask` enforces customer order ownership upfront and inside all **4 read-only backend tools**:
-- `getOrderDetails` — Fetches authoritative order status, payment status, total, and `OrderStatusHistory` from PostgreSQL.
-- `getRiderLocation` — Reads live rider GPS coordinates and `<60s` liveness from Redis GEO/heartbeat.
-- `getEstimatedArrival` — Computes Haversine ETA (`25 km/h`) to delivery/restaurant coordinates.
-- `getDelayReason` — Classifies observed delay causes (`PAYMENT_DELAY`, `RIDER_UNAVAILABLE`, `RESTAURANT_DELAY`, `HIGH_TRAFFIC`, `WEATHER`, `UNKNOWN`) from database/Redis facts without guessing.
-
-When an LLM key (`GROQ_API_KEY`, `OPENAI_API_KEY`, or `AI_API_KEY`) is configured, tool calling runs with `temperature: 0`. If the provider is unavailable, skips tools, or contradicts the database status, the service automatically returns a deterministic backend-grounded response.
+| Tool Name | Data Source | Responsibility |
+|---|---|---|
+| `getOrderDetails` | PostgreSQL (`Order`, `Payment`, `OrderStatusHistory`) | Fetches verified order status, payment status, total, and timeline |
+| `getRiderLocation` | Redis (`riders:geo`, `riders:last_seen`) + PostgreSQL (`Rider`) | Reads live rider coordinates and `<60s` liveness |
+| `getEstimatedArrival` | Redis GEO + Haversine formula (`25 km/h`) | Calculates real-time ETA to delivery or restaurant coordinates |
+| `getDelayReason` | PostgreSQL + Redis rules classifier | Classifies delays (`PAYMENT_DELAY`, `RIDER_UNAVAILABLE`, `RESTAURANT_DELAY`, `HIGH_TRAFFIC`, `WEATHER`, `UNKNOWN`) without inventing facts |
 
 ---
 
-## 5. Setup, `.env.example`, Docker & Test Logins
+## 7. Tech Stack
 
-### Local Setup
+| Layer | Technologies |
+|---|---|
+| **Backend Runtime & API** | Node.js 22, TypeScript 5.9 (strict), Express 5, Zod, Helmet, CORS, `swagger-ui-express` |
+| **Database & ORM** | PostgreSQL 16 (Neon in cloud / Docker local), Prisma ORM 6 (`prisma/migrations`) |
+| **Queue, GEO & Realtime** | Redis 7 (Redis Cloud / Docker local), `ioredis`, BullMQ (`order-dispatch`), Redis Pub/Sub SSE |
+| **AI Support** | OpenAI-compatible Tool Calling (Groq / OpenAI, `temperature: 0`) + deterministic grounded fallback |
+| **Frontend UI** | React 18, TypeScript, Vite 6, Tailwind CSS, Zustand, Axios, `react-router-dom` |
+| **Testing & Containers** | Vitest 5, Supertest, Docker multi-stage `Dockerfile` (`api` + `worker`), Docker Compose |
 
-```bash
-# Install backend and frontend dependencies
-npm --prefix backend install
-npm --prefix frontend install
+---
 
-# Copy environment templates (never commit real .env files)
-cp .env.example .env
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
+## 8. Setup, Environment Templates & Demo Logins
 
-# Generate Prisma client & run migrations
-npm --prefix backend run db:generate
-npm --prefix backend run db:migrate
+### Local Development Setup
 
-# Start API, Dispatch Worker, and Frontend (3 separate terminals)
-npm --prefix backend run dev
-npm --prefix backend run worker
-npm --prefix frontend run dev
-```
+| Step | Command |
+|---|---|
+| **1. Install dependencies** | `npm --prefix backend install` and `npm --prefix frontend install` |
+| **2. Configure environment** | Copy `.env.example` → `.env`, `backend/.env.example` → `backend/.env`, `frontend/.env.example` → `frontend/.env` |
+| **3. Generate Prisma & migrate** | `npm --prefix backend run db:generate` and `npm --prefix backend run db:migrate` |
+| **4. Seed dev demo accounts** | `npm --prefix backend run db:seed` *(development-only; refuses `NODE_ENV=production`)* |
+| **5. Start API, Worker & UI** | Terminal 1: `npm --prefix backend run dev` · Terminal 2: `npm --prefix backend run worker` · Terminal 3: `npm --prefix frontend run dev` |
 
-- **Frontend**: `http://localhost:3000`
-- **Backend API**: `http://localhost:4000`
-- **Swagger UI**: `http://localhost:4000/docs`
+### Environment Variables (`.env.example`)
 
-### Environment Templates (`.env.example`)
+| Variable | File(s) | Purpose |
+|---|---|---|
+| `DATABASE_URL` / `REDIS_URL` | `.env.example`, `backend/.env.example` | PostgreSQL 16 & Redis 7 URIs (Compose uses internal `postgres:5432` & `redis:6379`) |
+| `JWT_SECRET` / `JWT_EXPIRES_IN` | `.env.example`, `backend/.env.example` | JWT signing key (`>= 32` non-placeholder chars enforced in `production`) |
+| `WEBHOOK_SECRET` | `.env.example`, `backend/.env.example` | Payment webhook HMAC secret (`whsec_aiopen_r2_test` for evaluator tests) |
+| `ENABLE_EVAL_ENDPOINTS` | `.env.example`, `backend/.env.example` | Enables `POST /api/eval/actors` (`true` for evaluation, `false` otherwise) |
+| `ENABLE_MOCK_PAYMENTS` | `.env.example`, `backend/.env.example` | Default `false`; dev-only guard for `POST /api/payments/upi/confirm` (blocked in `production`) |
+| `CORS_ORIGIN` | `.env.example`, `backend/.env.example` | Allowed frontend origin(s) for CORS |
+| `AI_PROVIDER` / `AI_MODEL` / `AI_API_KEY` / `GROQ_API_KEY` / `OPENAI_API_KEY` | `.env.example`, `backend/.env.example` | LLM provider settings for `/api/support/ask` |
+| `DISPATCH_RADIUS_KM` / `DISPATCH_OFFER_TIMEOUT_MS` / `DISPATCH_UNAVAILABLE_COOLDOWN_MS` | `.env.example`, `backend/.env.example` | Dispatch tuning (`10 km`, `30000 ms`, `120000 ms`) |
+| `VITE_API_BASE_URL` | `frontend/.env.example` | Backend base URL for React client (`http://localhost:4000` locally, Render URL in prod) |
 
-Templates are provided at [.env.example](.env.example), [backend/.env.example](backend/.env.example), and [frontend/.env.example](frontend/.env.example):
-- `NODE_ENV`: `development` | `test` | `production`
-- `PORT`: API port (default `4000`)
-- `DATABASE_URL` / `REDIS_URL`: PostgreSQL 16 and Redis 7 connection strings *(inside `docker-compose.yml`, services automatically connect via `postgres:5432` and `redis:6379`)*
-- `JWT_SECRET` / `JWT_EXPIRES_IN`: JWT signing secret (`>= 32` non-placeholder chars enforced in `production`)
-- `WEBHOOK_SECRET`: HMAC-SHA256 secret (`whsec_aiopen_r2_test` for evaluator tests)
-- `ENABLE_EVAL_ENDPOINTS`: `true` or `false`
-- `ENABLE_MOCK_PAYMENTS`: `false` by default (dev-only guard for `POST /api/payments/upi/confirm`; rejected in `production`)
-- `CORS_ORIGIN`: Comma-separated allowed frontend origins
-- `AI_PROVIDER` / `AI_MODEL` / `AI_API_KEY` / `GROQ_API_KEY` / `OPENAI_API_KEY` / `AI_BASE_URL`
-- `DISPATCH_RADIUS_KM` (`10`), `DISPATCH_OFFER_TIMEOUT_MS` (`30000`), `DISPATCH_UNAVAILABLE_COOLDOWN_MS` (`120000`)
-- `RATE_LIMIT_*`: Sliding-window Redis rate limit thresholds
+### Development Demo Accounts (`npm --prefix backend run db:seed`)
+
+Public registration (`POST /api/auth/register`) only creates `CUSTOMER` accounts. Privileged roles are seeded safely in development via `db:seed` (preserves existing data; override default password via `DEMO_ACCOUNT_PASSWORD`):
+
+| Role | Email | Password | Seeded Profile |
+|---|---|---|---|
+| `CUSTOMER` | `demo.customer@tomato.local` | `DemoPass@123` | Customer account |
+| `RESTAURANT` | `demo.restaurant@tomato.local` | `DemoPass@123` | `Tomato Demo Kitchen` + 3 starter dishes |
+| `RIDER` | `demo.rider@tomato.local` | `DemoPass@123` | Rider profile (`capacity: 2`) |
+| `ADMIN` | `demo.admin@tomato.local` | `DemoPass@123` | Admin dashboard account |
 
 ### Docker & Docker Compose
 
-```bash
-# Start Postgres & Redis only for local dev
-docker compose up -d postgres redis
-
-# Build and run full production stack (Postgres, Redis, migrate, API, worker)
-docker compose up -d --build
-
-# Build standalone API and Worker images directly
-docker build -f backend/Dockerfile --target api -t tomato-api .
-docker build -f backend/Dockerfile --target worker -t tomato-worker .
-```
-
-### Development Test Logins (`db:seed`)
-
-Public registration (`POST /api/auth/register`) only creates `CUSTOMER` accounts; privileged roles (`RESTAURANT`, `RIDER`, `ADMIN`) cannot be self-registered publicly. Seed all four demo roles idempotently in development (`NODE_ENV !== 'production'`):
-
-```bash
-npm --prefix backend run db:seed
-```
-
-| Role | Email | Password | Seeded Data |
-|---|---|---|---|
-| `CUSTOMER` | `demo.customer@tomato.local` | `DemoPass@123` | Customer user |
-| `RESTAURANT` | `demo.restaurant@tomato.local` | `DemoPass@123` | `Tomato Demo Kitchen` + 3 menu items |
-| `RIDER` | `demo.rider@tomato.local` | `DemoPass@123` | Rider profile (`capacity: 2`) |
-| `ADMIN` | `demo.admin@tomato.local` | `DemoPass@123` | Admin user |
-
-*(Override password via `DEMO_ACCOUNT_PASSWORD`. Existing database rows are preserved; the script refuses to run in `production`.)*
+| Task | Command |
+|---|---|
+| **Postgres & Redis for dev/test** | `docker compose up -d postgres redis` |
+| **Full containerized stack** | `docker compose up -d --build` |
+| **Build API & Worker images** | `docker build -f backend/Dockerfile --target api -t tomato-api .` & `docker build -f backend/Dockerfile --target worker -t tomato-worker .` |
 
 ---
 
-## 6. Automated Tests, Builds & Load Simulator
+## 9. Verified Builds, Tests & Audit Results
 
-### Verified Checks
+All tests below were executed against isolated `tomato_test` PostgreSQL and Redis DB `1` (never `tomato_live` or Redis DB `0`):
 
-| Check | Command | Result |
+| Verification Check | Command Executed | Observed Result |
 |---|---|---|
-| Backend TypeScript build | `npm --prefix backend run build` | **PASS** (`0` errors) |
-| Frontend TypeScript + Vite build | `npm --prefix frontend run build` | **PASS** (`0` errors) |
-| Prisma schema & migrations | `npx prisma validate --schema ../database/prisma/schema.prisma` | **PASS** (`5` migrations up to date) |
-| Backend integration suite (`tomato_test` + Redis DB `1`) | `npm --prefix backend test` | **PASS** (`16/16` files, `109/109` tests) |
-| Docker Compose config & container builds | `docker compose config --quiet` & `docker build` (`api` & `worker`) | **PASS** (`tomato-api` & `tomato-worker` verified live) |
-
-### Load & Dispatch Simulator (`backend/scripts/simulate.ts`)
-
-Creates actors via `POST /api/eval/actors`, streams 5-second rider GPS pings, creates idempotent orders, sends signed `POST /api/payments/webhook` events, transitions orders to `READY`, verifies invariants (`doubleAssignments === 0`, `capacityViolations === 0`, `expiredAcceptedViolations === 0`, `duplicateOrderViolations === 0`), reports **average / p50 / p95 API latencies**, and cleans up only records created by that batch when `--cleanup` is passed:
-
-```bash
-# Default (100 riders, 10 restaurants, 100 customers, 200 orders, 60s)
-npm --prefix backend run simulate
-
-# Evaluation scale (100 riders, 300 orders, 120s) + safe batch cleanup
-npx --prefix backend tsx scripts/simulate.ts --riders 100 --orders 300 --duration 120 --cleanup
-```
+| **Backend TypeScript Build** | `npm --prefix backend run build` (`tsc`) | **PASS** (`0` errors) |
+| **Frontend TypeScript & Production Build** | `npm --prefix frontend run build` (`tsc -b && vite build`) | **PASS** (`0` errors, Vite bundle built) |
+| **Prisma Schema & Migrations** | `npx prisma validate --schema ../database/prisma/schema.prisma` & `prisma migrate status` | **PASS** (`5` migrations applied & up to date) |
+| **Complete Backend Test Suite** | `npm --prefix backend test` (`TEST_DATABASE_URL=.../tomato_test`, `TEST_REDIS_URL=.../1`) | **PASS** (`16/16` test files, `109/109` tests passed) |
+| **Docker Compose & Images** | `docker compose config --quiet` & `docker build` (`api`, `worker`, `DOCKER_BUILDKIT=0`) | **PASS** (`tomato-api` & `tomato-worker` built & verified live in `NODE_ENV=production`) |
+| **Simulator Smoke Run** | `npx --prefix backend tsx scripts/simulate.ts --riders 10 --restaurants 2 --customers 10 --orders 10 --duration 15 --cleanup` | **PASS** (`10/10` orders assigned & delivered, `0` violations, endpoint `avg`/`p50`/`p95` latencies reported) |
+| **Full Evaluation Scale Simulator** | `npx --prefix backend tsx scripts/simulate.ts --riders 100 --orders 300 --duration 120 --cleanup` | Script ready *(run locally against isolated test DB when benchmarking 300 orders)* |
+| **Secret & Exposure Audit** | Regex scan across `backend/src`, `backend/scripts`, `frontend/src`, `database` | **PASS** (`0` exposed secrets; `.gitignore` excludes all `.env` files) |
+| **Live Public Deployment Probes** | Probed Vercel frontend (`/`, `/auth/login`) & Render API (`/health`, `/ready`, `/docs/`, CORS, `/api/eval/actors`) | **PASS** (`200` on Vercel & Render endpoints; `400 VALIDATION_ERROR` on empty `/api/eval/actors` confirming flag active) |
 
 ---
 
-## 7. Known Limitations
+## 10. Known Limitations
 
-- **Straight-line ETA**: Haversine distance approximates straight-line travel at `25 km/h` rather than road-network routing or live traffic.
-- **Fallback ETA destination**: When `delivery_lat` and `delivery_lng` are omitted on order creation, ETA measures distance from the rider to the restaurant.
-- **Stateless JWT logout**: `POST /api/auth/logout` relies on client token deletion rather than a server-side token blocklist.
-- **Traffic/weather telemetry**: `HIGH_TRAFFIC` and `WEATHER` delay categories are supported, but without external feeds unknown transit delays classify conservatively as `UNKNOWN`.
-
----
-
-## 8. AI Usage Log
-
-AI coding assistance was used during development under manual code review and automated test verification:
-- **Backend Architecture & Concurrency**: Assisted in structuring Express 5 TypeScript modules, Prisma schema + `one_pending_offer_per_order` partial unique index migrations, transactional `OutboxEvent` publishing, and canonical `FOR UPDATE` locking across offer acceptance/timeout/rejection paths.
-- **Test Suites & Simulator**: Generated Vitest + Supertest integration test suites (`16` files, `109` tests) covering auth, state machine transitions, idempotency, HMAC webhooks, Redis GEO eviction, SSE tracking, AI tool calling, batching, surge dispatch, and rate limiting; extended `simulate.ts` with batch-scoped cleanup and per-endpoint `avg`/`p50`/`p95` latency metrics.
-- **Frontend & Audit Remediation**: Built the React + Vite + Tailwind multi-role UI and implemented security hardening (gating `/api/payments/upi/confirm` to development mock mode, restricting public registration to `CUSTOMER`, adding dev-only `db:seed`, and fixing `Dockerfile` / `docker-compose.yml`).
-- **Verification**: All code was compiled (`tsc`, `vite build`), schema-validated (`prisma validate`), container-built (`tomato-api`, `tomato-worker`), and tested against isolated `tomato_test` and Redis DB `1`.
+| Area | Limitation |
+|---|---|
+| **ETA Calculation** | Haversine distance approximates straight-line travel at `25 km/h` rather than road-graph routing or live traffic APIs. |
+| **Fallback Destination** | When optional `delivery_lat` / `delivery_lng` are omitted at checkout, ETA uses distance from rider coordinates to the restaurant. |
+| **JWT Logout** | `POST /api/auth/logout` clears the client token (`HS256` JWTs remain stateless until expiry without a Redis revocation list). |
+| **Traffic / Weather Feeds** | `HIGH_TRAFFIC` and `WEATHER` delay enums exist, but without external telemetry feeds unknown transit delays classify as `UNKNOWN`. |
 
 ---
 
-## 9. MIT License
+## 11. AI Usage Log
+
+| Phase | How AI Assistance Was Used | Verification Performed |
+|---|---|---|
+| **Backend & Concurrency Design** | Assisted with Express 5 module structure, Prisma schema + `one_pending_offer_per_order` partial unique index, transactional `OutboxEvent`, and `FOR UPDATE` dispatch locking. | Verified by `npm --prefix backend run build`, `prisma validate`, and all `16` Vitest integration suites (`109/109` passed). |
+| **Tests & Load Simulator** | Scaffolded Vitest + Supertest race/contract tests and extended `simulate.ts` with batch-scoped cleanup and per-endpoint `avg`/`p50`/`p95` latency summaries. | Executed `vitest run` against isolated `tomato_test` + Redis DB `1` and verified `simulate.ts --cleanup` invariants (`0` violations). |
+| **Frontend & Hardening** | Built the React + Vite + Tailwind multi-role portal and implemented audit fixes (dev-only mock guard on `/api/payments/upi/confirm`, `CUSTOMER`-only public registration, dev `db:seed`, `Dockerfile`, `docker-compose.yml`, `vercel.json`). | Verified via `vite build`, Docker `tomato-api`/`tomato-worker` builds & runtime checks, GitHub push, and live Vercel + Render HTTP probes. |
+
+---
+
+## 12. MIT License
 
 ```text
 MIT License
