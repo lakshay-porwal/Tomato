@@ -3,6 +3,7 @@ import type {
   AdminDispatchOfferSummary,
   AdminRiderSummary,
   RejectOfferResponse,
+  RiderEarningsDto,
   RiderLocationDto,
   RiderOfferSummary,
   RiderOfflineResponse,
@@ -26,6 +27,11 @@ export async function listAdminDispatchOffers(): Promise<AdminDispatchOfferSumma
 export async function getMyRider(): Promise<RiderProfileDto> {
   const { data } = await apiClient.get<{ rider: RiderProfileDto }>('/api/riders/me');
   return data.rider;
+}
+
+export async function getMyRiderEarnings(): Promise<RiderEarningsDto> {
+  const { data } = await apiClient.get<{ earnings: RiderEarningsDto }>('/api/riders/me/earnings');
+  return data.earnings;
 }
 
 export async function updateRiderLocation(

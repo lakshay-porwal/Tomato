@@ -10,6 +10,7 @@ import type { OrderDto, OrderStatus } from '../../types/api';
 import { formatPrice } from '../../utils/format';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { RIDER_NAV_ITEMS } from '../../components/layout/portalNav';
+import { OrderChatPanel } from '../../components/orders/OrderChatPanel';
 import { OrderStatusTimeline } from '../../components/orders/OrderStatusTimeline';
 import { OrderStatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -186,6 +187,13 @@ export function RiderDeliveryDetailPage() {
               />
             </Card>
           </div>
+
+          <OrderChatPanel
+            orderId={order.id}
+            riderAssigned={Boolean(order.riderId)}
+            restaurantName={order.restaurant?.name}
+            riderName={order.rider?.name}
+          />
         </div>
       )}
     </DashboardLayout>

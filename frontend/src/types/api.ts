@@ -287,3 +287,66 @@ export interface EvalActorsResponse {
   restaurants: Array<{ id: string; token: string }>;
   customers: Array<{ id: string; token: string }>;
 }
+
+export type OrderChatChannel = 'CUSTOMER_RESTAURANT' | 'CUSTOMER_RIDER' | 'ALL';
+
+export interface OrderChatMessageDto {
+  id: string;
+  orderId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: Role;
+  channel: OrderChatChannel;
+  body: string;
+  createdAt: string;
+}
+
+export interface RestaurantEarningsDto {
+  restaurantId: string;
+  restaurantName: string;
+  totalEarnings: string;
+  todayEarnings: string;
+  weekEarnings: string;
+  pendingSettlement: string;
+  codPendingSettlement: string;
+  deliveredOrdersCount: number;
+  activeOrdersCount: number;
+  cancelledOrdersCount: number;
+  averageOrderValue: string;
+  paymentBreakdown: {
+    onlineOrUpiTotal: string;
+    codTotal: string;
+  };
+  recentTransactions: Array<{
+    id: string;
+    customerName: string;
+    itemCount: number;
+    total: string;
+    paymentMethod: PaymentMethod;
+    paymentStatus: PaymentStatus;
+    createdAt: string;
+    deliveredAt: string;
+  }>;
+}
+
+export interface RiderEarningsDto {
+  riderId: string;
+  payoutRule: string;
+  totalEarnings: string;
+  todayEarnings: string;
+  weekEarnings: string;
+  deliveredCount: number;
+  activeDeliveriesCount: number;
+  totalOrderValueDelivered: string;
+  averagePayoutPerDelivery: string;
+  codCashCollected: string;
+  codCashPending: string;
+  recentDeliveries: Array<{
+    id: string;
+    restaurantName: string;
+    orderTotal: string;
+    deliveryPayout: string;
+    paymentMethod: PaymentMethod;
+    deliveredAt: string;
+  }>;
+}

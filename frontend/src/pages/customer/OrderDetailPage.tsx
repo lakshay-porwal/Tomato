@@ -8,6 +8,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import type { OrderDto } from '../../types/api';
 import { formatDateTime, formatPrice } from '../../utils/format';
+import { OrderChatPanel } from '../../components/orders/OrderChatPanel';
 import { OrderStatusTimeline } from '../../components/orders/OrderStatusTimeline';
 import { Badge, OrderStatusBadge, PaymentStatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -229,6 +230,13 @@ export function OrderDetailPage() {
               statusHistory={order.statusHistory}
             />
           </Card>
+
+          <OrderChatPanel
+            orderId={order.id}
+            riderAssigned={Boolean(order.riderId)}
+            restaurantName={order.restaurant?.name}
+            riderName={order.rider?.name}
+          />
         </div>
 
         {/* Metadata */}

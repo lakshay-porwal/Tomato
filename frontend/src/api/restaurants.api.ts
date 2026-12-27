@@ -1,4 +1,9 @@
-import type { MenuItemDto, RestaurantListItem, RestaurantMenuResponse } from '../types/api';
+import type {
+  MenuItemDto,
+  RestaurantEarningsDto,
+  RestaurantListItem,
+  RestaurantMenuResponse,
+} from '../types/api';
 import { apiClient } from './client';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -29,6 +34,14 @@ export async function listRestaurants(): Promise<RestaurantListItem[]> {
 export async function getMyRestaurant(): Promise<RestaurantListItem> {
   const { data } = await apiClient.get<{ restaurant: RestaurantListItem }>('/api/restaurants/me');
   return data.restaurant;
+}
+
+/** Fetch revenue and settlement summary for the authenticated restaurant owner. */
+export async function getMyRestaurantEarnings(): Promise<RestaurantEarningsDto> {
+  const { data } = await apiClient.get<{ earnings: RestaurantEarningsDto }>(
+    '/api/restaurants/me/earnings',
+  );
+  return data.earnings;
 }
 
 /** Fetch all menu items (available and unavailable) for the authenticated restaurant owner. */

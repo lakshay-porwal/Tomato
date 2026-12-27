@@ -6,6 +6,7 @@ import { allow } from '../../middleware/roles';
 import {
   getAdminDispatchOffers,
   getAdminRiders,
+  getMyRiderEarnings,
   getMyRiderProfile,
   getRiderOffers,
   postAcceptRiderOffer,
@@ -19,6 +20,7 @@ export const ridersRouter = Router();
 ridersRouter.get('/', authenticate, allow(Role.ADMIN), getAdminRiders);
 ridersRouter.get('/dispatch/offers', authenticate, allow(Role.ADMIN), getAdminDispatchOffers);
 ridersRouter.get('/me', authenticate, allow(Role.RIDER), getMyRiderProfile);
+ridersRouter.get('/me/earnings', authenticate, allow(Role.RIDER), getMyRiderEarnings);
 
 ridersRouter.post(
   '/:id/location',

@@ -1,10 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../middleware/error';
 import {
+  createOrderMessageSchema,
   createOrderSchema,
+  orderChatQuerySchema,
   orderIdParamSchema,
   updateOrderStatusSchema,
 } from './orders.schema';
+import { createOrderMessage, listOrderMessages } from './chat.service';
 import { streamOrdersLiveSync } from './live-sync.service';
 import * as ordersService from './orders.service';
 import { streamOrderTracking } from './tracking.service';
@@ -106,6 +109,44 @@ export async function trackOrder(req: Request, res: Response, next: NextFunction
 
     const { id } = orderIdParamSchema.parse(req.params);
     await streamOrderTracking(id, req.user, req, res);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getOrderMessages(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const { id } = orderIdParamSchema.parse(req.params);
+    const { channel } = orderChatQuerySchema.parse(req.query);
+    const messages = await listOrderMessages(id, req.user, channel);
+    res.status(200).json({ messages });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function postOrderMessage(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const { id } = orderIdParamSchema.parse(req.params);
+    const input = createOrderMessageSchema.parse(req.body);
+    const message = await createOrderMessage(id, req.user, input);
+    res.status(201).json({ message });
   } catch (error) {
     next(error);
   }

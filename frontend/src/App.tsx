@@ -27,6 +27,7 @@ import { RestaurantDashboardPage } from './pages/restaurant/RestaurantDashboardP
 import { RestaurantOrdersPage } from './pages/restaurant/RestaurantOrdersPage';
 import { RestaurantOrderDetailPage } from './pages/restaurant/RestaurantOrderDetailPage';
 import { RestaurantMenuPage } from './pages/restaurant/RestaurantMenuPage';
+import { RestaurantEarningsPage } from './pages/restaurant/RestaurantEarningsPage';
 import { RestaurantProfilePage } from './pages/restaurant/RestaurantProfilePage';
 
 // Rider Pages
@@ -34,6 +35,7 @@ import { RiderDashboardPage } from './pages/rider/RiderDashboardPage';
 import { RiderOffersPage } from './pages/rider/RiderOffersPage';
 import { RiderDeliveriesPage } from './pages/rider/RiderDeliveriesPage';
 import { RiderDeliveryDetailPage } from './pages/rider/RiderDeliveryDetailPage';
+import { RiderEarningsPage } from './pages/rider/RiderEarningsPage';
 import { RiderHistoryPage } from './pages/rider/RiderHistoryPage';
 import { RiderProfilePage } from './pages/rider/RiderProfilePage';
 
@@ -208,6 +210,14 @@ export default function App() {
           }
         />
         <Route
+          path="/restaurant/earnings"
+          element={
+            <ProtectedRoute allowedRoles={['RESTAURANT']}>
+              <RestaurantEarningsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/restaurant/profile"
           element={
             <ProtectedRoute allowedRoles={['RESTAURANT']}>
@@ -254,6 +264,14 @@ export default function App() {
           element={
             <ProtectedRoute allowedRoles={['RIDER']}>
               <RiderHistoryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/rider/earnings"
+          element={
+            <ProtectedRoute allowedRoles={['RIDER']}>
+              <RiderEarningsPage />
             </ProtectedRoute>
           }
         />

@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { app } from './app';
 import { connectDatabase, disconnectDatabase } from './config/db';
 import { env } from './config/env';
@@ -11,6 +11,7 @@ import {
   startOutboxPublisherJob,
   stopOutboxPublisherJob,
 } from './queues/dispatch.queue';
+import { closeSocketServer, initSocketServer } from './realtime/socket';
 
 let server: Server | undefined;
 let isShuttingDown = false;
@@ -25,7 +26,7 @@ async function shutdown(signal: string): Promise<void> {
   try {
     stopRiderCleanupJob();
     stopOutboxPublisherJob();
-    await Promise.all([closeTrackingSubscriber(), closeLiveSyncSubscriber()]);
+    await Promise.all([closeTrackingSubscriber(), closeLiveSyncSubscriber(), closeSocketServer()]);
 
     if (server) {
       server.closeAllConnections?.();
@@ -61,8 +62,12 @@ async function bootstrap(): Promise<void> {
     startRiderCleanupJob();
     startOutboxPublisherJob();
 
-    server = app.listen(env.PORT, () => {
-      console.log(`Tomato server running on port ${env.PORT} (${env.NODE_ENV}).`);
+    const httpServer = createServer(app);
+    initSocketServer(httpServer);
+    server = httpServer;
+
+    httpServer.listen(env.PORT, () => {
+      console.log(`Tomato server running on port ${env.PORT} (${env.NODE_ENV}) with Socket.IO.`);
     });
   } catch (error) {
     console.error('Failed to start server:', error);

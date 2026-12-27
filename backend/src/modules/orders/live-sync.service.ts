@@ -80,6 +80,14 @@ async function unsubscribeLiveSync(listener: SyncListener): Promise<void> {
   }
 }
 
+/** Register an in-process listener (e.g. Socket.IO gateway) to receive cross-process Redis Pub/Sub events. */
+export async function registerLiveSyncListener(listener: SyncListener): Promise<() => void> {
+  await subscribeLiveSync(listener);
+  return () => {
+    void unsubscribeLiveSync(listener);
+  };
+}
+
 /** Close all active live-sync SSE streams and the shared Redis subscriber on shutdown. */
 export async function closeLiveSyncSubscriber(): Promise<void> {
   for (const closeStream of Array.from(activeSyncClosers)) {

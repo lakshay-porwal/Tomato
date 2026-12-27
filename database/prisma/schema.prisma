@@ -42,6 +42,12 @@ enum OfferStatus {
   REJECTED
 }
 
+enum OrderChatChannel {
+  CUSTOMER_RESTAURANT
+  CUSTOMER_RIDER
+  ALL
+}
+
 model User {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
@@ -55,6 +61,7 @@ model User {
   rider         Rider?
   orders        Order[]              @relation("CustomerOrders")
   statusChanges OrderStatusHistory[] @relation("StatusChangedBy")
+  sentMessages  OrderMessage[]       @relation("OrderMessageSender")
 }
 
 model Restaurant {
@@ -127,6 +134,7 @@ model Order {
   payment        Payment?
   dispatchOffers DispatchOffer[]
   statusHistory  OrderStatusHistory[]
+  messages       OrderMessage[]
 
   @@index([customerId, createdAt])
   @@index([restaurantId, status])
@@ -206,4 +214,20 @@ model OutboxEvent {
   createdAt   DateTime  @default(now())
 
   @@index([processedAt, createdAt])
+}
+
+model OrderMessage {
+  id         String           @id @default(uuid()) @db.Uuid
+  orderId    String           @db.Uuid
+  senderId   String           @db.Uuid
+  senderRole Role
+  channel    OrderChatChannel @default(ALL)
+  body       String
+  createdAt  DateTime         @default(now())
+
+  order  Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sender User  @relation("OrderMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@index([orderId, channel, createdAt])
 }

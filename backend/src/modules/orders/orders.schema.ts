@@ -1,4 +1,4 @@
-import { OrderStatus, PaymentMethod } from '@prisma/client';
+import { OrderChatChannel, OrderStatus, PaymentMethod } from '@prisma/client';
 import { z } from 'zod';
 
 export const MAX_ORDER_ITEMS = 50;
@@ -58,5 +58,15 @@ export const updateOrderStatusSchema = z.object({
   }),
 });
 
+export const orderChatQuerySchema = z.object({
+  channel: z.nativeEnum(OrderChatChannel).optional(),
+});
+
+export const createOrderMessageSchema = z.object({
+  body: z.string().trim().min(1, 'Message cannot be empty').max(1000, 'Message is too long'),
+  channel: z.nativeEnum(OrderChatChannel).default(OrderChatChannel.ALL),
+});
+
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
+export type CreateOrderMessageInput = z.infer<typeof createOrderMessageSchema>;

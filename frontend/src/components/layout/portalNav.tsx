@@ -3,12 +3,14 @@ import {
   Bike,
   ClipboardList,
   History,
+  IndianRupee,
   LayoutDashboard,
   Package,
   Radio,
   Store,
   User,
   UtensilsCrossed,
+  Wallet,
 } from 'lucide-react';
 import type { DashboardNavItem } from './DashboardLayout';
 
@@ -27,6 +29,11 @@ export const RESTAURANT_NAV_ITEMS: DashboardNavItem[] = [
     to: '/restaurant/menu',
     label: 'Menu',
     icon: <UtensilsCrossed className="h-4 w-4" />,
+  },
+  {
+    to: '/restaurant/earnings',
+    label: 'Earnings',
+    icon: <IndianRupee className="h-4 w-4" />,
   },
   {
     to: '/restaurant/profile',
@@ -55,6 +62,11 @@ export const RIDER_NAV_ITEMS: DashboardNavItem[] = [
     to: '/rider/history',
     label: 'History',
     icon: <History className="h-4 w-4" />,
+  },
+  {
+    to: '/rider/earnings',
+    label: 'Earnings',
+    icon: <Wallet className="h-4 w-4" />,
   },
   {
     to: '/rider/profile',

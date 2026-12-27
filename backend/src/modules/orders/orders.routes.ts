@@ -6,7 +6,9 @@ import { allow } from '../../middleware/roles';
 import {
   createOrder,
   getOrder,
+  getOrderMessages,
   listOrders,
+  postOrderMessage,
   streamOrdersSync,
   trackOrder,
   updateOrderStatus,
@@ -46,3 +48,15 @@ ordersRouter.post(
   updateOrderStatus,
 );
 ordersRouter.get('/:id/track', authenticate, allow(Role.CUSTOMER), trackOrder);
+ordersRouter.get(
+  '/:id/messages',
+  authenticate,
+  allow(Role.CUSTOMER, Role.RESTAURANT, Role.RIDER, Role.ADMIN),
+  getOrderMessages,
+);
+ordersRouter.post(
+  '/:id/messages',
+  authenticate,
+  allow(Role.CUSTOMER, Role.RESTAURANT, Role.RIDER, Role.ADMIN),
+  postOrderMessage,
+);

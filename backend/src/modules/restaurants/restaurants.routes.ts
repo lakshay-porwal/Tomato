@@ -5,6 +5,7 @@ import { prisma } from '../../config/db';
 import { authenticate } from '../../middleware/auth';
 import { AppError } from '../../middleware/error';
 import { allow } from '../../middleware/roles';
+import { getRestaurantEarningsForUser } from './restaurants.earnings.service';
 
 const restaurantIdParamSchema = z.object({
   id: z.string().uuid('Invalid restaurant ID'),
@@ -105,6 +106,24 @@ restaurantsRouter.get(
           menuItemCount: restaurant._count.menuItems,
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+restaurantsRouter.get(
+  '/me/earnings',
+  authenticate,
+  allow(Role.RESTAURANT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+      }
+
+      const earnings = await getRestaurantEarningsForUser(req.user.id);
+      res.status(200).json({ earnings });
     } catch (error) {
       next(error);
     }

@@ -15,6 +15,7 @@ import {
   rejectRiderOffer,
   updateRiderLocation,
 } from './riders.service';
+import { getRiderEarningsForUser } from './riders.earnings.service';
 
 export async function getAdminRiders(
   _req: Request,
@@ -128,6 +129,23 @@ export async function postRejectRiderOffer(
     const { id, offerId } = riderOfferParamsSchema.parse(req.params);
     const result = await rejectRiderOffer(id, offerId, req.user);
     res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getMyRiderEarnings(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const earnings = await getRiderEarningsForUser(req.user.id);
+    res.status(200).json({ earnings });
   } catch (error) {
     next(error);
   }

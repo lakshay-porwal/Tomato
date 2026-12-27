@@ -18,6 +18,7 @@ import {
 } from '../api/client';
 import { getMyRestaurant } from '../api/restaurants.api';
 import { getMyRider } from '../api/riders.api';
+import { disconnectRealtimeSocket } from '../api/socket';
 import type { Role, SafeUser } from '../types/api';
 import { useWorkspaceStore } from './workspaceStore';
 
@@ -149,6 +150,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: async () => {
     const accessToken = get().token ?? getStoredToken();
     const refreshToken = getStoredRefreshToken();
+    disconnectRealtimeSocket();
     setStoredAuthTokens(null, null);
     set({ user: null, token: null, error: null });
     if (accessToken || refreshToken) {
