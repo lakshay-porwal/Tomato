@@ -97,8 +97,19 @@ async function issueAuthSession(user: SafeUser): Promise<AuthResponse> {
   };
 }
 
-/** Register a CUSTOMER account and return safe user fields with cached access & refresh JWTs. */
+const DEFAULT_RESTAURANT_LAT = 25.2138;
+const DEFAULT_RESTAURANT_LNG = 75.8648;
+const DEFAULT_RIDER_CAPACITY = 2;
+
+/**
+ * Register a self-service CUSTOMER, RESTAURANT, or RIDER account (never ADMIN)
+ * and return safe user fields with cached access & refresh JWTs.
+ */
 export async function registerUser(input: RegisterInput): Promise<AuthResponse> {
+  if (input.role !== Role.CUSTOMER && input.role !== Role.RESTAURANT && input.role !== Role.RIDER) {
+    throw new AppError(403, 'FORBIDDEN_ROLE', 'Self-registration is not allowed for this role');
+  }
+
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
     select: { id: true },
@@ -110,14 +121,38 @@ export async function registerUser(input: RegisterInput): Promise<AuthResponse> 
 
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_COST);
 
-  const user = await prisma.user.create({
-    data: {
-      name: input.name,
-      email: input.email,
-      password: passwordHash,
-      role: Role.CUSTOMER,
-    },
-    select: SAFE_USER_SELECT,
+  const user = await prisma.$transaction(async (tx) => {
+    const createdUser = await tx.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        password: passwordHash,
+        role: input.role,
+      },
+      select: SAFE_USER_SELECT,
+    });
+
+    if (input.role === Role.RESTAURANT) {
+      await tx.restaurant.create({
+        data: {
+          userId: createdUser.id,
+          name: input.restaurantName ?? `${input.name}'s Kitchen`,
+          latitude: input.latitude ?? DEFAULT_RESTAURANT_LAT,
+          longitude: input.longitude ?? DEFAULT_RESTAURANT_LNG,
+        },
+      });
+    } else if (input.role === Role.RIDER) {
+      await tx.rider.create({
+        data: {
+          userId: createdUser.id,
+          capacity: input.capacity ?? DEFAULT_RIDER_CAPACITY,
+          activeOrders: 0,
+          isOnline: false,
+        },
+      });
+    }
+
+    return createdUser;
   });
 
   return issueAuthSession(user);

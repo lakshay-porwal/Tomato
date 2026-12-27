@@ -173,27 +173,60 @@ describe('Authentication and Authorization', () => {
       expect(longRes.body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('cannot create ADMIN, RESTAURANT, or RIDER accounts via public registration', async () => {
-      for (const attemptedRole of ['ADMIN', 'RESTAURANT', 'RIDER']) {
-        const email = `${attemptedRole.toLowerCase()}-attempt@example.com`;
-        const res = await request(app).post('/api/auth/register').send({
-          name: 'Escalation Attempt',
-          email,
-          password: 'StrongPassword123',
-          role: attemptedRole,
-        });
+    it('registers RESTAURANT and RIDER accounts with their profiles while blocking ADMIN signup', async () => {
+      const restRes = await request(app).post('/api/auth/register').send({
+        name: 'Chef Aarav',
+        email: 'chef.aarav@example.com',
+        password: 'StrongPassword123',
+        role: 'RESTAURANT',
+        restaurantName: 'Aarav Spice Kitchen',
+        latitude: 25.221,
+        longitude: 75.871,
+      });
 
-        expect(res.status).toBe(201);
-        expect(res.body.user.role).toBe('CUSTOMER');
+      expect(restRes.status).toBe(201);
+      expect(restRes.body.user.role).toBe('RESTAURANT');
 
-        const dbUser = await prisma.user.findUnique({
-          where: { email },
-        });
-        expect(dbUser?.role).toBe(Role.CUSTOMER);
-      }
+      const dbRest = await prisma.restaurant.findUnique({
+        where: { userId: restRes.body.user.id },
+      });
+      expect(dbRest).not.toBeNull();
+      expect(dbRest?.name).toBe('Aarav Spice Kitchen');
+      expect(dbRest?.latitude).toBeCloseTo(25.221, 5);
+      expect(dbRest?.longitude).toBeCloseTo(75.871, 5);
 
-      expect(await prisma.restaurant.count()).toBe(0);
-      expect(await prisma.rider.count()).toBe(0);
+      const riderRes = await request(app).post('/api/auth/register').send({
+        name: 'Rider Kabir',
+        email: 'rider.kabir@example.com',
+        password: 'StrongPassword123',
+        role: 'RIDER',
+        capacity: 3,
+      });
+
+      expect(riderRes.status).toBe(201);
+      expect(riderRes.body.user.role).toBe('RIDER');
+
+      const dbRider = await prisma.rider.findUnique({
+        where: { userId: riderRes.body.user.id },
+      });
+      expect(dbRider).not.toBeNull();
+      expect(dbRider?.capacity).toBe(3);
+      expect(dbRider?.activeOrders).toBe(0);
+
+      const adminAttempt = await request(app).post('/api/auth/register').send({
+        name: 'Escalation Attempt',
+        email: 'admin-attempt@example.com',
+        password: 'StrongPassword123',
+        role: 'ADMIN',
+      });
+
+      expect(adminAttempt.status).toBe(400);
+      expect(adminAttempt.body.error.code).toBe('VALIDATION_ERROR');
+
+      const dbAdmin = await prisma.user.findUnique({
+        where: { email: 'admin-attempt@example.com' },
+      });
+      expect(dbAdmin).toBeNull();
     });
   });
 

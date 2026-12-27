@@ -187,7 +187,7 @@ export const openApiSpec = {
     '/api/auth/register': {
       post: {
         tags: ['Auth'],
-        summary: 'Register a new CUSTOMER account',
+        summary: 'Register a CUSTOMER, RESTAURANT, or RIDER account',
         requestBody: {
           required: true,
           content: {

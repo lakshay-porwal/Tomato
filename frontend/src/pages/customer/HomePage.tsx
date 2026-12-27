@@ -247,7 +247,7 @@ export function HomePage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-3">
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tomato-100 text-tomato-600">
                   <User className="h-4 w-4" />
@@ -267,7 +267,7 @@ export function HomePage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
                   <Store className="h-4 w-4" />
@@ -283,10 +283,15 @@ export function HomePage() {
                     Sign In
                   </Button>
                 </a>
+                <a href="/auth/register?role=RESTAURANT" target="_blank" rel="noreferrer">
+                  <Button variant="primary" size="sm">
+                    Register
+                  </Button>
+                </a>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-cream-50/70 p-3.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-skyinfo-100 text-skyinfo-700">
                   <Bike className="h-4 w-4" />
@@ -300,6 +305,11 @@ export function HomePage() {
                 <a href="/auth/login?role=RIDER" target="_blank" rel="noreferrer">
                   <Button variant="outline" size="sm" rightIcon={<ExternalLink className="h-3 w-3" />}>
                     Sign In
+                  </Button>
+                </a>
+                <a href="/auth/register?role=RIDER" target="_blank" rel="noreferrer">
+                  <Button variant="primary" size="sm">
+                    Register
                   </Button>
                 </a>
               </div>

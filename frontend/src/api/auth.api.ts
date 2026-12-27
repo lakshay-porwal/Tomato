@@ -1,10 +1,17 @@
 import type { AuthResponse, SafeUser } from '../types/api';
 import { apiClient } from './client';
 
+export type PublicRegisterRole = 'CUSTOMER' | 'RESTAURANT' | 'RIDER';
+
 export interface RegisterPayload {
   name: string;
   email: string;
   password: string;
+  role?: PublicRegisterRole;
+  restaurantName?: string;
+  latitude?: number;
+  longitude?: number;
+  capacity?: number;
 }
 
 export interface LoginPayload {
