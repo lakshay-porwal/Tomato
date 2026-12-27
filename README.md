@@ -1,7 +1,7 @@
 # Tomato — Real-Time Food Ordering, Dispatch & Live Tracking Platform
 
 <p align="center">
-  <strong>Concurrency-Safe Express 5 + TypeScript Backend · BullMQ Async Dispatch · PostgreSQL 16 (Prisma) · Redis GEO & Pub/Sub · SSE Live Tracking · Tool-Grounded AI Support · React + Vite Multi-Role UI</strong>
+  <strong>Concurrency-Safe Express 5 + TypeScript Backend · BullMQ Async Dispatch · PostgreSQL 16 (Prisma) · Redis GEO, JWT Cache & Pub/Sub · Socket.IO Order Chat & SSE Tracking · Tool-Grounded AI Support · React + Vite Multi-Role UI</strong>
 </p>
 
 <p align="center">
@@ -46,7 +46,9 @@
 | **High-Frequency GPS Scaling** | Offloaded 5-second rider location pings from PostgreSQL to pipelined Redis `GEOADD riders:geo` + `ZADD riders:last_seen`, paired with an atomic Lua script for 60s silent offline eviction. |
 | **Raw-Body Webhook & Idempotency** | Implemented exact raw-byte `HMAC-SHA256` verification (`X-Signature`), 5-minute replay defense, `PaymentEvent` deduplication, and SHA-256 `Idempotency-Key` order creation. |
 | **Tool-Grounded AI Support** | Built `POST /api/support/ask` with 4 strict read-only database/Redis tools (`temperature: 0`), delay classification, and deterministic backend fallback to prevent hallucinations. |
-| **Full Automated Verification** | Passed **16/16 integration test suites (109/109 tests)** against isolated PostgreSQL (`tomato_test`) and Redis DB `1`, plus TypeScript/Vite builds, Prisma migrations, and multi-stage Docker builds (`api` & `worker`). |
+| **Full Automated Verification** | Passed **17/17 integration test suites (114/114 tests)** against isolated PostgreSQL (`tomato_test`) and Redis DB `1`, plus TypeScript/Vite builds, Prisma migrations (`6` migrations), and multi-stage Docker builds (`api` & `worker`). |
+| **Redis-Cached JWT & Persistent Sessions** | Implemented `1d` access tokens + rotating `7d` refresh tokens (`POST /api/auth/refresh`) cached and revocable in Redis, with single-flight frontend auto-refresh across HTTP and SSE/Socket.IO streams. |
+| **Socket.IO Order Chat & Role Earnings** | Built authenticated WebSocket order rooms (`CUSTOMER_RESTAURANT`, `CUSTOMER_RIDER`, `ALL`) backed by `OrderMessage` persistence, plus live Restaurant & Rider Total Earnings ledgers. |
 
 ---
 
@@ -56,7 +58,7 @@
 
 | ID | Requirement | Status | Implementation | Verification |
 |---|---|---|---|---|
-| **M1** | Auth & Roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), JWT, Zod validation, consistent errors | **PASS** | [auth.routes.ts](backend/src/modules/auth/auth.routes.ts), [auth.service.ts](backend/src/modules/auth/auth.service.ts), [error.ts](backend/src/middleware/error.ts) | `tests/auth.test.ts` (`19/19`) |
+| **M1** | Auth & Roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), JWT, Zod validation, consistent errors | **PASS** | [auth.routes.ts](backend/src/modules/auth/auth.routes.ts), [auth.service.ts](backend/src/modules/auth/auth.service.ts), [error.ts](backend/src/middleware/error.ts) | `tests/auth.test.ts` (`21/21` incl. cached JWT & refresh) |
 | **M2** | Order State Machine (`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, `CANCELLED` rules) & Idempotency | **PASS** | [orders.service.ts](backend/src/modules/orders/orders.service.ts) (`Idempotency-Key` + SHA-256 hash) | `tests/orders.test.ts` (`9/9`), `tests/idempotency-and-state.test.ts` (`10/10`) |
 | **M3** | Rider Locations (Redis GEO + ZSET heartbeats) & 60s silent offline eviction | **PASS** | [riders.service.ts](backend/src/modules/riders/riders.service.ts) (`riders:geo`, `riders:last_seen`, Lua cleanup) | `tests/riders.test.ts` (`5/5`) |
 | **M4** | Async BullMQ dispatch on `READY`, nearest rider search, 30s timeout, re-dispatch, capacity & double-assign locks | **PASS** | [dispatch.queue.ts](backend/src/queues/dispatch.queue.ts), [dispatch.worker.ts](backend/src/queues/dispatch.worker.ts) | `tests/dispatch.test.ts` (`5/5`), `tests/offers-and-assignment.test.ts` (`9/9`), `tests/reliability.test.ts` (`4/4`) |
@@ -74,6 +76,9 @@
 | Feature | Description | Implementation | Verification |
 |---|---|---|---|
 | **OpenAPI 3.0.3 & Swagger UI** | Interactive API documentation & raw JSON spec at `/docs` and `/docs/openapi.json` | [openapi.ts](backend/src/docs/openapi.ts), [app.ts](backend/src/app.ts) | `tests/docs.test.ts` (`3/3`) & HTTP `200` on Render |
+| **Socket.IO Real-Time Order Chat & Sync** | Role/channel-isolated WebSocket chat (`CUSTOMER_RESTAURANT`, `CUSTOMER_RIDER`, `ALL`), typing indicators, `OrderMessage` persistence & live order-sync bridge | [socket.ts](backend/src/realtime/socket.ts), [chat.service.ts](backend/src/modules/orders/chat.service.ts), [OrderChatPanel.tsx](frontend/src/components/orders/OrderChatPanel.tsx) | `tests/socket-chat-and-earnings.test.ts` |
+| **Redis-Cached JWT & 7-Day Refresh Tokens** | `1d` access JWT + `7d` rotating refresh JWT (`POST /api/auth/refresh`), Redis session/revocation cache & automatic frontend retry | [jwt.ts](backend/src/utils/jwt.ts), [auth.service.ts](backend/src/modules/auth/auth.service.ts), [client.ts](frontend/src/api/client.ts) | `tests/auth.test.ts` (`21/21`) |
+| **Restaurant & Rider Total Earnings Pages** | Real-time `Decimal` revenue, payout rule (`₹40 + 10%`), today/7-day totals, COD cash summary & transaction ledgers | [restaurants.earnings.service.ts](backend/src/modules/restaurants/restaurants.earnings.service.ts), [riders.earnings.service.ts](backend/src/modules/riders/riders.earnings.service.ts), [RestaurantEarningsPage.tsx](frontend/src/pages/restaurant/RestaurantEarningsPage.tsx), [RiderEarningsPage.tsx](frontend/src/pages/rider/RiderEarningsPage.tsx) | `tests/socket-chat-and-earnings.test.ts` |
 | **React Multi-Role Frontend UI** | Responsive React 18 + Vite + Tailwind web app for Customer, Restaurant, Rider & Admin flows | [frontend/](frontend/) | `tsc -b && vite build` (`0` errors) & live Vercel deploy |
 
 ---
@@ -94,12 +99,13 @@
 | Category | Method & Path | Auth / Role | Purpose |
 |---|---|---|---|
 | **System** | `GET /health`, `GET /ready`, `GET /docs`, `GET /docs/openapi.json` | Public | Liveness, Postgres+Redis readiness, Swagger UI & OpenAPI spec |
-| **Auth** | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` | Public (`register`/`login`) · JWT (`me`) | Customer-only public registration, JWT issuance (`HS256`), profile fetch |
-| **Menus** | `GET /api/restaurants`, `GET /api/restaurants/:id/menu`, `GET`/`POST`/`PATCH`/`DELETE /api/restaurants/me/menu` | Public read · `RESTAURANT` manage | Browse active kitchens/menus and manage restaurant dishes |
-| **Orders** | `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/stream` | `CUSTOMER` (`POST`) · Role+Owner (`GET`) | Idempotent order creation, ownership-enforced reads, live multi-tab SSE sync |
+| **Auth** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `GET /api/auth/me`, `POST /api/auth/logout` | Public (`register`/`login`/`refresh`) · JWT (`me`/`logout`) | Customer-only registration, Redis-cached `1d` access + `7d` rotating refresh JWTs, logout revocation |
+| **Menus & Earnings** | `GET /api/restaurants`, `GET /api/restaurants/:id/menu`, `GET`/`POST`/`PATCH`/`DELETE /api/restaurants/me/menu`, `GET /api/restaurants/me/earnings` | Public read · `RESTAURANT` manage | Browse kitchens/menus, manage dishes, and view restaurant revenue & settlements |
+| **Orders** | `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/stream` | `CUSTOMER` (`POST`) · Role+Owner (`GET`) | Idempotent order creation, ownership-enforced reads, live multi-tab SSE + Socket.IO sync |
+| **Order Chat (REST + WS)** | `GET /api/orders/:id/messages`, `POST /api/orders/:id/messages` + Socket.IO (`order:join`, `order:message`, `order:typing`) | Order Participants (`CUSTOMER`, `RESTAURANT`, assigned `RIDER`, `ADMIN`) | Real-time & persisted channel-scoped order chat |
 | **Order Status** | `POST /api/orders/:id/status`, `PATCH /api/orders/:id/status` | Role + Resource Owner | Atomic state transitions + `OrderStatusHistory` + `OutboxEvent` on `READY` |
 | **Live Tracking** | `GET /api/orders/:id/track` | Owning `CUSTOMER` | SSE stream emitting `snapshot`, `location`, `status`, `heartbeat` events & ETA |
-| **Riders & Offers** | `POST /api/riders/:id/location`, `POST /api/riders/:id/offline`, `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept`, `POST /api/riders/:id/offers/:offerId/reject` | Owning `RIDER` | 5s GPS pings to Redis GEO, offline recovery, atomic offer accept/reject |
+| **Riders, Offers & Earnings** | `POST /api/riders/:id/location`, `POST /api/riders/:id/offline`, `GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept`, `POST /api/riders/:id/offers/:offerId/reject`, `GET /api/riders/me/earnings` | Owning `RIDER` | 5s GPS pings to Redis GEO, offline recovery, atomic offer accept/reject, rider delivery payouts |
 | **Payments** | `POST /api/payments/webhook`, `POST /api/payments/upi/confirm` | `X-Signature` (webhook) · Dev-mock only (`upi/confirm`) | Production webhook verification; `/upi/confirm` blocked (`403`) outside `NODE_ENV=development && ENABLE_MOCK_PAYMENTS=true` |
 | **AI Support** | `POST /api/support/ask` | Owning `CUSTOMER` | Tool-grounded order support & delay reason classification |
 | **Admin** | `GET /api/riders`, `GET /api/riders/dispatch/offers` | `ADMIN` | Operational view of riders and dispatch offers |
@@ -149,9 +155,9 @@ flowchart LR
 |---|---|
 | **Backend Runtime & API** | Node.js 22, TypeScript 5.9 (strict), Express 5, Zod, Helmet, CORS, `swagger-ui-express` |
 | **Database & ORM** | PostgreSQL 16 (Neon in cloud / Docker local), Prisma ORM 6 (`prisma/migrations`) |
-| **Queue, GEO & Realtime** | Redis 7 (Redis Cloud / Docker local), `ioredis`, BullMQ (`order-dispatch`), Redis Pub/Sub SSE |
+| **Queue, GEO & Realtime** | Redis 7 (Redis Cloud / Docker local), `ioredis`, BullMQ (`order-dispatch`), Redis Pub/Sub SSE, **Socket.IO** (`ws` + polling) |
 | **AI Support** | OpenAI-compatible Tool Calling (Groq / OpenAI, `temperature: 0`) + deterministic grounded fallback |
-| **Frontend UI** | React 18, TypeScript, Vite 6, Tailwind CSS, Zustand, Axios, `react-router-dom` |
+| **Frontend UI** | React 18, TypeScript, Vite 6, Tailwind CSS, Zustand, Axios, `react-router-dom`, `socket.io-client` |
 | **Testing & Containers** | Vitest 5, Supertest, Docker multi-stage `Dockerfile` (`api` + `worker`), Docker Compose |
 
 ---
@@ -173,7 +179,7 @@ flowchart LR
 | Variable | File(s) | Purpose |
 |---|---|---|
 | `DATABASE_URL` / `REDIS_URL` | `.env.example`, `backend/.env.example` | PostgreSQL 16 & Redis 7 URIs (Compose uses internal `postgres:5432` & `redis:6379`) |
-| `JWT_SECRET` / `JWT_EXPIRES_IN` | `.env.example`, `backend/.env.example` | JWT signing key (`>= 32` non-placeholder chars enforced in `production`) |
+| `JWT_SECRET` / `JWT_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | `.env.example`, `backend/.env.example` | Access JWT (`1d`), refresh JWT (`7d`), optional `JWT_REFRESH_SECRET`, signing secret (`>= 32` chars in `production`) |
 | `WEBHOOK_SECRET` | `.env.example`, `backend/.env.example` | Payment webhook HMAC secret (`whsec_aiopen_r2_test` for evaluator tests) |
 | `ENABLE_EVAL_ENDPOINTS` | `.env.example`, `backend/.env.example` | Enables `POST /api/eval/actors` (`true` for evaluation, `false` otherwise) |
 | `ENABLE_MOCK_PAYMENTS` | `.env.example`, `backend/.env.example` | Default `false`; dev-only guard for `POST /api/payments/upi/confirm` (blocked in `production`) |
@@ -210,8 +216,8 @@ All tests below were executed against isolated `tomato_test` PostgreSQL and Redi
 |---|---|---|
 | **Backend TypeScript Build** | `npm --prefix backend run build` (`tsc`) | **PASS** (`0` errors) |
 | **Frontend TypeScript & Production Build** | `npm --prefix frontend run build` (`tsc -b && vite build`) | **PASS** (`0` errors, Vite bundle built) |
-| **Prisma Schema & Migrations** | `npx prisma validate --schema ../database/prisma/schema.prisma` & `prisma migrate status` | **PASS** (`5` migrations applied & up to date) |
-| **Complete Backend Test Suite** | `npm --prefix backend test` (`TEST_DATABASE_URL=.../tomato_test`, `TEST_REDIS_URL=.../1`) | **PASS** (`16/16` test files, `109/109` tests passed) |
+| **Prisma Schema & Migrations** | `npx prisma validate --schema ../database/prisma/schema.prisma` & `prisma migrate status` | **PASS** (`6` migrations applied & up to date on Neon & `tomato_test`) |
+| **Complete Backend Test Suite** | `npm --prefix backend test` (`TEST_DATABASE_URL=.../tomato_test`, `TEST_REDIS_URL=.../1`) | **PASS** (`17/17` test files, `114/114` tests passed) |
 | **Docker Compose & Images** | `docker compose config --quiet` & `docker build` (`api`, `worker`, `DOCKER_BUILDKIT=0`) | **PASS** (`tomato-api` & `tomato-worker` built & verified live in `NODE_ENV=production`) |
 | **Full Evaluation Scale Simulator** | `npx --prefix backend tsx scripts/simulate.ts --riders 100 --orders 300 --duration 120 --cleanup` | **PASS** (`300/300` orders created & `READY`, `231` assigned, `203` delivered in `122.69s`, `0` violations) |
 | **Eval Hook Payload Check** | `POST /api/eval/actors` (`riders=1, restaurants=1, customers=1, rider_capacity=2`) | **PASS** (`HTTP 201` with exact `{ riders, restaurants, customers }` JSON against `tomato_test` + Redis DB `1`) |
@@ -254,7 +260,7 @@ Executed against isolated `tomato_test` PostgreSQL and Redis DB `1` (`RATE_LIMIT
 |---|---|
 | **ETA Calculation** | Haversine distance approximates straight-line travel at `25 km/h` rather than road-graph routing or live traffic APIs. |
 | **Fallback Destination** | When optional `delivery_lat` / `delivery_lng` are omitted at checkout, ETA uses distance from rider coordinates to the restaurant. |
-| **JWT Logout** | `POST /api/auth/logout` clears the client token (`HS256` JWTs remain stateless until expiry without a Redis revocation list). |
+| **JWT Logout & Stateless Eval Tokens** | Session tokens issued via login/register/refresh carry `jti` and are revoked in Redis on logout (fail-open if Redis is temporarily offline); standalone `signAuthToken` tokens without `jti` remain stateless until expiry. |
 | **Traffic / Weather Feeds** | `HIGH_TRAFFIC` and `WEATHER` delay enums exist, but without external telemetry feeds unknown transit delays classify as `UNKNOWN`. |
 
 ---
@@ -263,9 +269,9 @@ Executed against isolated `tomato_test` PostgreSQL and Redis DB `1` (`RATE_LIMIT
 
 | Phase | How AI Assistance Was Used | Verification Performed |
 |---|---|---|
-| **Backend & Concurrency Design** | Assisted with Express 5 module structure, Prisma schema + `one_pending_offer_per_order` partial unique index, transactional `OutboxEvent`, and `FOR UPDATE` dispatch locking. | Verified by `npm --prefix backend run build`, `prisma validate`, and all `16` Vitest integration suites (`109/109` passed). |
-| **Tests & Load Simulator** | Scaffolded Vitest + Supertest race/contract tests and extended `simulate.ts` with batch-scoped cleanup and per-endpoint `avg`/`p50`/`p95` latency summaries. | Executed `vitest run` against isolated `tomato_test` + Redis DB `1` and verified `simulate.ts --cleanup` invariants (`0` violations). |
-| **Frontend & Hardening** | Built the React + Vite + Tailwind multi-role portal and implemented audit fixes (dev-only mock guard on `/api/payments/upi/confirm`, `CUSTOMER`-only public registration, dev `db:seed`, `Dockerfile`, `docker-compose.yml`, `vercel.json`). | Verified via `vite build`, Docker `tomato-api`/`tomato-worker` builds & runtime checks, GitHub push, and live Vercel + Render HTTP probes. |
+| **Backend & Concurrency Design** | Assisted with Express 5 module structure, Prisma schema + `one_pending_offer_per_order` partial unique index, transactional `OutboxEvent`, Socket.IO order chat schema, and `FOR UPDATE` dispatch locking. | Verified by `npm --prefix backend run build`, `prisma validate`, and all `17` Vitest integration suites (`114/114` passed). |
+| **Tests & Load Simulator** | Scaffolded Vitest + Supertest race/contract/Socket.IO/earnings tests and extended `simulate.ts` with batch-scoped cleanup and per-endpoint `avg`/`p50`/`p95` latency summaries. | Executed `vitest run` against isolated `tomato_test` + Redis DB `1` (`17/17` suites, `114/114` tests) and verified `simulate.ts --cleanup` invariants (`0` violations). |
+| **Frontend & Feature Enhancements** | Built the React + Vite + Tailwind multi-role portal, Socket.IO order chat, Restaurant/Rider Total Earnings pages, Redis-cached JWT + `7d` refresh flow, and audit fixes (`Dockerfile`, `docker-compose.yml`, `vercel.json`). | Verified via `tsc`, `vite build`, Docker `tomato-api`/`tomato-worker` builds & runtime checks, Neon migration deploy, GitHub push, and live Vercel + Render HTTP probes. |
 
 ---
 
