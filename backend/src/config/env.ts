@@ -20,6 +20,8 @@ const envSchema = z
     REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
     JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
     JWT_EXPIRES_IN: z.string().min(1, 'JWT_EXPIRES_IN is required').default('1d'),
+    JWT_REFRESH_SECRET: optionalString,
+    JWT_REFRESH_EXPIRES_IN: z.string().min(1, 'JWT_REFRESH_EXPIRES_IN is required').default('7d'),
     ENABLE_EVAL_ENDPOINTS: z
       .enum(['true', 'false'])
       .default('false')

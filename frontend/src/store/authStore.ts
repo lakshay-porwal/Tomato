@@ -8,10 +8,13 @@ import {
   type RegisterPayload,
 } from '../api/auth.api';
 import {
+  getStoredRefreshToken,
   getStoredToken,
   normalizeApiError,
+  refreshAccessToken,
+  registerTokenRefreshedHandler,
   registerUnauthorizedHandler,
-  setStoredToken,
+  setStoredAuthTokens,
 } from '../api/client';
 import { getMyRestaurant } from '../api/restaurants.api';
 import { getMyRider } from '../api/riders.api';
@@ -71,11 +74,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     registerUnauthorizedHandler(() => {
-      setStoredToken(null);
+      setStoredAuthTokens(null, null);
       set({ user: null, token: null, isInitialized: true });
     });
+    registerTokenRefreshedHandler((newToken) => {
+      set({ token: newToken });
+    });
 
-    const existingToken = getStoredToken();
+    let existingToken = getStoredToken();
+    const existingRefreshToken = getStoredRefreshToken();
+
+    if (!existingToken && existingRefreshToken) {
+      existingToken = await refreshAccessToken();
+    }
+
     if (!existingToken) {
       set({ user: null, token: null, isInitialized: true });
       return;
@@ -85,10 +97,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await fetchCurrentUser();
       await syncRoleProfile(user);
-      set({ user, token: existingToken, isInitialized: true, isLoading: false });
+      set({
+        user,
+        token: getStoredToken() ?? existingToken,
+        isInitialized: true,
+        isLoading: false,
+      });
     } catch (err) {
       const apiErr = normalizeApiError(err);
-      setStoredToken(null);
+      setStoredAuthTokens(null, null);
       set({
         user: null,
         token: null,
@@ -103,7 +120,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const res = await loginUser(payload);
-      setStoredToken(res.token);
+      setStoredAuthTokens(res.token, res.refreshToken ?? null);
       await syncRoleProfile(res.user);
       set({ user: res.user, token: res.token, isLoading: false, isInitialized: true });
       return res.user;
@@ -118,7 +135,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const res = await registerCustomer(payload);
-      setStoredToken(res.token);
+      setStoredAuthTokens(res.token, res.refreshToken ?? null);
       await syncRoleProfile(res.user);
       set({ user: res.user, token: res.token, isLoading: false, isInitialized: true });
       return res.user;
@@ -130,16 +147,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    const hadToken = Boolean(get().token);
-    setStoredToken(null);
+    const accessToken = get().token ?? getStoredToken();
+    const refreshToken = getStoredRefreshToken();
+    setStoredAuthTokens(null, null);
     set({ user: null, token: null, error: null });
-    if (hadToken) {
-      await logoutUser().catch(() => undefined);
+    if (accessToken || refreshToken) {
+      await logoutUser(refreshToken, accessToken).catch(() => undefined);
     }
   },
 
   setTokenSession: async (token: string) => {
-    setStoredToken(token);
+    setStoredAuthTokens(token, null);
     set({ token, isLoading: true, error: null });
     try {
       const user = await fetchCurrentUser();
@@ -148,7 +166,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return user;
     } catch (err) {
       const apiErr = normalizeApiError(err);
-      setStoredToken(null);
+      setStoredAuthTokens(null, null);
       set({ user: null, token: null, isLoading: false, error: apiErr.message });
       throw apiErr;
     }

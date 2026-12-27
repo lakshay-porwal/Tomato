@@ -298,7 +298,7 @@ export const openApiSpec = {
     '/api/auth/logout': {
       post: {
         tags: ['Auth'],
-        summary: 'Stateless logout acknowledgment (client must discard JWT)',
+        summary: 'Revoke cached session in Redis and acknowledge client logout',
         responses: {
           '200': {
             description: 'Logout acknowledged',
@@ -306,11 +306,35 @@ export const openApiSpec = {
               'application/json': {
                 example: {
                   message:
-                    'Logged out. Remove the JWT on the client; stateless tokens are not invalidated on the server.',
+                    'Logged out. Cached session revoked in Redis; remove tokens on the client for stateless JWT clients.',
                 },
               },
             },
           },
+        },
+      },
+    },
+    '/api/auth/refresh': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Rotate 7-day refresh token for a fresh 1-day access token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['refresh_token'],
+                properties: {
+                  refresh_token: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Fresh access & refresh tokens issued' },
+          '401': { description: 'Invalid or expired refresh token' },
         },
       },
     },

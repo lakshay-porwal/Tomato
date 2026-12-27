@@ -23,5 +23,18 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+export const refreshTokenSchema = z
+  .object({
+    refresh_token: z.string().trim().min(1).optional(),
+    refreshToken: z.string().trim().min(1).optional(),
+  })
+  .refine((data) => Boolean(data.refresh_token || data.refreshToken), {
+    message: 'refresh_token is required',
+  })
+  .transform((data) => ({
+    refreshToken: (data.refresh_token ?? data.refreshToken)!,
+  }));
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;

@@ -39,6 +39,9 @@ export interface SafeUser {
 export interface AuthResponse {
   user: SafeUser;
   token: string;
+  refreshToken?: string;
+  expiresIn?: string;
+  refreshExpiresIn?: string;
 }
 
 export interface MenuItemDto {

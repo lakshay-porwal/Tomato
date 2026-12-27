@@ -1,7 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../middleware/error';
-import { loginSchema, registerSchema } from './auth.schema';
-import { getCurrentUser, loginUser, logoutUser, registerUser } from './auth.service';
+import { loginSchema, refreshTokenSchema, registerSchema } from './auth.schema';
+import {
+  getCurrentUser,
+  loginUser,
+  logoutUser,
+  refreshAuthSession,
+  registerUser,
+} from './auth.service';
 
 export async function register(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -23,6 +29,16 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
   }
 }
 
+export async function refresh(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const input = refreshTokenSchema.parse(req.body);
+    const result = await refreshAuthSession(input.refreshToken);
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function me(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     if (!req.user) {
@@ -35,7 +51,24 @@ export async function me(req: Request, res: Response, next: NextFunction): Promi
   }
 }
 
-export function logout(_req: Request, res: Response): void {
-  const result = logoutUser();
-  res.status(200).json(result);
+export async function logout(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    const accessToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : undefined;
+    const body = (req.body ?? {}) as { refresh_token?: string; refreshToken?: string };
+    const refreshToken =
+      typeof body.refresh_token === 'string'
+        ? body.refresh_token.trim()
+        : typeof body.refreshToken === 'string'
+          ? body.refreshToken.trim()
+          : undefined;
+
+    const result = await logoutUser({ accessToken, refreshToken });
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
 }

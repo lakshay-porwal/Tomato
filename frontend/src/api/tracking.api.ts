@@ -6,7 +6,7 @@ import type {
   TrackingSnapshot,
   TrackingStatusEvent,
 } from '../types/api';
-import { API_BASE_URL, ApiClientError, getStoredToken } from './client';
+import { API_BASE_URL, ApiClientError, getStoredToken, refreshAccessToken } from './client';
 import { isValidUuid } from './restaurants.api';
 
 export type TrackingConnectionState =
@@ -149,6 +149,14 @@ export function subscribeToOrderTracking(
       });
 
       if (!response.ok) {
+        if (response.status === 401 && attempt === 0) {
+          const freshToken = await refreshAccessToken();
+          if (freshToken && !stopped && !terminalReached) {
+            void connect(attempt + 1);
+            return;
+          }
+        }
+
         let code = 'TRACKING_ERROR';
         let message = `Failed to connect to tracking stream (${response.status})`;
         try {
@@ -297,6 +305,13 @@ export function subscribeToOrdersLiveSync(handlers: {
 
       if (!response.ok || !response.body) {
         handlers.onConnected?.(false);
+        if (response.status === 401 && attempt === 0) {
+          const freshToken = await refreshAccessToken();
+          if (freshToken && !stopped) {
+            void connect(attempt + 1);
+            return;
+          }
+        }
         if (response.status === 401 || response.status === 403) return;
         throw new Error(`Sync stream HTTP ${response.status}`);
       }

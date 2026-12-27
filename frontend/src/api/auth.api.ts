@@ -22,12 +22,26 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
   return data;
 }
 
+export async function refreshAuthToken(refreshToken: string): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>('/api/auth/refresh', {
+    refresh_token: refreshToken,
+  });
+  return data;
+}
+
 export async function fetchCurrentUser(): Promise<SafeUser> {
   const { data } = await apiClient.get<{ user: SafeUser }>('/api/auth/me');
   return data.user;
 }
 
-export async function logoutUser(): Promise<{ message: string }> {
-  const { data } = await apiClient.post<{ message: string }>('/api/auth/logout');
+export async function logoutUser(
+  refreshToken?: string | null,
+  accessToken?: string | null,
+): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>(
+    '/api/auth/logout',
+    refreshToken ? { refresh_token: refreshToken } : undefined,
+    accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : undefined,
+  );
   return data;
 }

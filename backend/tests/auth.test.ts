@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { prisma } from '../src/config/db';
 import { env } from '../src/config/env';
+import { connectRedis, disconnectRedis, redis } from '../src/config/redis';
 import { authenticate } from '../src/middleware/auth';
 import { errorMiddleware } from '../src/middleware/error';
 import { allow } from '../src/middleware/roles';
@@ -441,6 +442,102 @@ describe('Authentication and Authorization', () => {
       expect(() =>
         assertDispatchOfferOwnership(offer, { id: otherCustomerId, role: Role.RIDER }),
       ).toThrow();
+    });
+  });
+
+  describe('Redis-cached JWT & Refresh Token Rotation', () => {
+    beforeAll(async () => {
+      expect(env.REDIS_URL).toMatch(/\/1$/);
+      await connectRedis();
+    });
+
+    beforeEach(async () => {
+      await redis.flushdb();
+    });
+
+    afterAll(async () => {
+      await redis.flushdb();
+      await disconnectRedis();
+    });
+
+    it('issues 1-day access token and 7-day refresh token, caches both in Redis, and rotates on /api/auth/refresh', async () => {
+      const regRes = await request(app).post('/api/auth/register').send({
+        name: 'Cached Auth User',
+        email: 'cached-jwt@example.com',
+        password: 'StrongPassword123',
+      });
+
+      expect(regRes.status).toBe(201);
+      expect(typeof regRes.body.token).toBe('string');
+      expect(typeof regRes.body.refreshToken).toBe('string');
+      expect(regRes.body.expiresIn).toBe('1d');
+      expect(regRes.body.refreshExpiresIn).toBe('7d');
+
+      const decodedAccess = jwt.decode(regRes.body.token) as { jti?: string; exp?: number; iat?: number };
+      const decodedRefresh = jwt.decode(regRes.body.refreshToken) as { jti?: string; exp?: number; iat?: number };
+      expect(decodedAccess.jti).toBeTruthy();
+      expect(decodedRefresh.jti).toBeTruthy();
+      expect((decodedAccess.exp ?? 0) - (decodedAccess.iat ?? 0)).toBe(86400);
+      expect((decodedRefresh.exp ?? 0) - (decodedRefresh.iat ?? 0)).toBe(604800);
+
+      expect(await redis.get(`auth:access:${decodedAccess.jti}`)).not.toBeNull();
+      expect(await redis.get(`auth:refresh:${decodedRefresh.jti}`)).not.toBeNull();
+      expect(await redis.get(`auth:user:${regRes.body.user.id}`)).not.toBeNull();
+
+      // Rotate refresh token
+      const refreshRes = await request(app).post('/api/auth/refresh').send({
+        refresh_token: regRes.body.refreshToken,
+      });
+
+      expect(refreshRes.status).toBe(200);
+      expect(refreshRes.body.user.id).toBe(regRes.body.user.id);
+      expect(refreshRes.body.token).not.toBe(regRes.body.token);
+      expect(refreshRes.body.refreshToken).not.toBe(regRes.body.refreshToken);
+
+      // Old refresh token is invalidated after rotation
+      const replayRes = await request(app).post('/api/auth/refresh').send({
+        refresh_token: regRes.body.refreshToken,
+      });
+      expect(replayRes.status).toBe(401);
+      expect(replayRes.body.error.code).toBe('INVALID_REFRESH_TOKEN');
+
+      // New access token works on /api/auth/me
+      const meRes = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${refreshRes.body.token}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.user.email).toBe('cached-jwt@example.com');
+    });
+
+    it('revokes cached access and refresh tokens in Redis on logout', async () => {
+      await request(app).post('/api/auth/register').send({
+        name: 'Logout User',
+        email: 'logout-cache@example.com',
+        password: 'StrongPassword123',
+      });
+
+      const loginRes = await request(app).post('/api/auth/login').send({
+        email: 'logout-cache@example.com',
+        password: 'StrongPassword123',
+      });
+      expect(loginRes.status).toBe(200);
+
+      const logoutRes = await request(app)
+        .post('/api/auth/logout')
+        .set('Authorization', `Bearer ${loginRes.body.token}`)
+        .send({ refresh_token: loginRes.body.refreshToken });
+      expect(logoutRes.status).toBe(200);
+
+      const meAfterLogout = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${loginRes.body.token}`);
+      expect(meAfterLogout.status).toBe(401);
+      expect(meAfterLogout.body.error.code).toBe('TOKEN_REVOKED');
+
+      const refreshAfterLogout = await request(app)
+        .post('/api/auth/refresh')
+        .send({ refresh_token: loginRes.body.refreshToken });
+      expect(refreshAfterLogout.status).toBe(401);
     });
   });
 });

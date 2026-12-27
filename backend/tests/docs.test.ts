@@ -25,6 +25,7 @@ describe('OpenAPI / Swagger Documentation & Health Endpoint', () => {
         '/health',
         '/api/auth/register',
         '/api/auth/login',
+        '/api/auth/refresh',
         '/api/auth/me',
         '/api/auth/logout',
         '/api/orders',
